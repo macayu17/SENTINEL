@@ -82,7 +82,8 @@ def parse_nse_csv(text: str, *, filename: str = "historical.csv", dataset_id: st
     if not points:
         raise ValueError("No usable timestamp/price rows found. Expected Date/DateTime plus price data.")
     deduped = {point.timestamp: point for point in points}
-    ordered = tuple(deduped.values())
+    # NSE quote history lists the newest session first; replay needs oldest first.
+    ordered = tuple(sorted(deduped.values(), key=lambda point: point.timestamp))
     if len(ordered) < 2:
         raise ValueError("Historical replay needs at least two usable rows")
     filename_upper = filename.upper()

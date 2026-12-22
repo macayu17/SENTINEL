@@ -141,11 +141,12 @@ report but never create or replace the active runtime model.
 - `POST /api/historical/import?filename=<name>` (raw NSE CSV body)
 - `WS /ws`
 
-Historical replay
+### Historical replay
 
 The start screen accepts NSE chart exports and quote-history CSVs. Importing a
 file normalizes it into timestamped prices, then selecting it for a run makes
-those prices the public reference path. The existing agents, order book,
+those prices the public reference path, oldest row first. Files are limited to
+2 MB and the server keeps the 20 most recent imports. The existing agents, order book,
 scenario drivers, detectors, and reports continue to run around that path.
 Datasets are kept in process memory and can be re-imported after a backend
 restart.

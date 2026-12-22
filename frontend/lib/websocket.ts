@@ -93,6 +93,10 @@ export function useMarketWebSocket() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) {
+          ws.close(); // the page moved on while this socket was still connecting
+          return;
+        }
         setConnected(true);
         retriesRef.current = 0;
       };
@@ -110,6 +114,7 @@ export function useMarketWebSocket() {
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return; // a newer socket owns the connection state
         setConnected(false);
         wsRef.current = null;
 
@@ -140,7 +145,8 @@ export function useMarketWebSocket() {
     latestUpdateRef.current = null;
     if (wsRef.current) {
       // close() on a CONNECTING WebSocket is browser implementation-dependent
-      // and can surface "closed before the connection is established".
+      // and can surface "closed before the connection is established", so
+      // onopen closes it instead.
       if (wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.close();
       } else if (wsRef.current.readyState !== WebSocket.CONNECTING) {

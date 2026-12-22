@@ -47,6 +47,21 @@ def test_playback_speed_uses_the_full_supported_range():
     assert 0.1 / api_main._clamp_simulation_speed(20) == pytest.approx(0.005)
 
 
+def test_normal_playback_runs_ten_steps_per_second(monkeypatch):
+    delays = []
+
+    async def record_delay(seconds):
+        delays.append(seconds)
+        simulator.running = False
+
+    simulator = api_main.MarketSimulator([], initial_price=100, duration_seconds=5, speed_multiplier=1.0)
+    monkeypatch.setattr(api_main.asyncio, "sleep", record_delay)
+
+    asyncio.run(api_main._run_simulation_loop(simulator))
+
+    assert delays == [0.1]
+
+
 def test_local_next_dev_ports_are_allowed_for_cors_preflight():
     client = TestClient(api_main.app)
 

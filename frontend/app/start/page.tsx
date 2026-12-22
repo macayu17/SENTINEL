@@ -225,7 +225,7 @@ export default function StartPage() {
             </div>
           </Section>
           <Section id="historical" title="4 · Historical reference (optional)" aside="POST /api/historical/import">
-            <p className="m-0 text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV. Prices replay as the public reference while agents and the selected scenario interact with the book.</p>
+            <p className="m-0 text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first as the public reference while agents and the selected scenario interact with the book.</p>
             <div className="flex flex-wrap items-center gap-3">
               <input className="field max-w-full" type="file" accept=".csv,text/csv" disabled={importing} onChange={(e) => { const file = e.target.files?.[0]; if (file) void importHistorical(file); }} />
               {historicalDatasets.length > 0 && <select className="field min-w-[260px]" value={historicalDatasetId} onChange={(e) => setHistoricalDatasetId(e.target.value)} aria-label="Historical dataset">

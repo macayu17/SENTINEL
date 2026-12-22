@@ -8,6 +8,7 @@ import secrets
 
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from .websocket import ConnectionManager
@@ -36,6 +37,8 @@ _last_simulation_report: Optional[dict] = None
 _historical_datasets: dict[str, HistoricalDataset] = {}
 
 MAX_WARNING_EVENTS = 500
+MAX_HISTORICAL_CSV_BYTES = 2 * 1024 * 1024
+MAX_HISTORICAL_DATASETS = 20
 AGENT_METRIC_FIELDS = (
     "total_pnl",
     "realized_pnl",
@@ -221,12 +224,22 @@ async def list_historical_datasets():
 
 @app.post("/api/historical/import")
 async def import_historical_csv(request: Request, filename: str = "historical.csv"):
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_HISTORICAL_CSV_BYTES:
+            raise HTTPException(status_code=413, detail="CSV is too large. The limit is 2 MB.")
     try:
         dataset_id = secrets.token_hex(8)
-        dataset = parse_nse_csv((await request.body()).decode("utf-8-sig"), filename=filename, dataset_id=dataset_id)
+        # Off the event loop, so a slow parse cannot stall the running simulation.
+        dataset = await run_in_threadpool(
+            parse_nse_csv, body.decode("utf-8-sig"), filename=filename, dataset_id=dataset_id
+        )
     except (UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     _historical_datasets[dataset_id] = dataset
+    while len(_historical_datasets) > MAX_HISTORICAL_DATASETS:
+        del _historical_datasets[next(iter(_historical_datasets))]
     return {"id": dataset.dataset_id, "filename": dataset.filename, "symbol": dataset.symbol,
             "points": len(dataset.points), "start": dataset.start, "end": dataset.end,
             "initial_price": dataset.points[0].price}
@@ -389,7 +402,7 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
                     agent_metrics=agent_metrics,
                     active_simulator=sim,
                 ))
-            await asyncio.sleep(1.0 / _clamp_simulation_speed(sim.speed_multiplier))
+            await asyncio.sleep(0.1 / _clamp_simulation_speed(sim.speed_multiplier))
 
         if sim.running:  # reached the session close on its own
             _finalize_report(sim)

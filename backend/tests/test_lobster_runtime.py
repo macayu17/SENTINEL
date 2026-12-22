@@ -48,3 +48,9 @@ def test_predictor_feeds_the_shared_tracker_and_applies_calibration(tmp_path):
     assert result["probability"] == 0.4  # 0.8 raw through the calibration line
     assert predictor.model.last_shape == (1, len(FEATURE_NAMES))
     assert set(result["features"]) == set(FEATURE_NAMES)
+
+
+def test_shipped_model_loads_with_the_declared_requirements():
+    predictor = LiquidityShockPredictor()
+
+    assert predictor.predict(_state())["method"] == "lobster_nasdaq_model"

@@ -74,11 +74,9 @@ class SentinelAPI {
   }
 
   async importHistoricalCsv(file: File) {
-    const response = await fetch(`${getApiBaseUrl()}/api/historical/import?filename=${encodeURIComponent(file.name)}`, {
+    return this.request<HistoricalDataset>(`/api/historical/import?filename=${encodeURIComponent(file.name)}`, {
       method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file,
     });
-    if (!response.ok) throw new Error(`Import failed: ${response.status} ${response.statusText}`);
-    return response.json() as Promise<HistoricalDataset>;
   }
 
   async createSandbox(config: SandboxCreateRequest) {
