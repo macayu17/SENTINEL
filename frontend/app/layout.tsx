@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Funnel_Display, Funnel_Sans } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const display = Funnel_Display({ subsets: ['latin'], weight: ['500', '600', '700', '800'], variable: '--font-display' });
-const sans = Funnel_Sans({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-sans' });
+// Bundled rather than fetched from Google at build time, which failed deployments intermittently.
+const display = localFont({ src: './fonts/FunnelDisplay-latin.woff2', weight: '500 800', variable: '--font-display' });
+const sans = localFont({ src: './fonts/FunnelSans-latin.woff2', weight: '400 700', variable: '--font-sans' });
 
 export const metadata: Metadata = {
   title: 'SENTINEL — market microstructure simulator',
