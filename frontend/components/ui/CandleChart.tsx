@@ -84,10 +84,13 @@ export default function CandleChart({ candles, height = 340, shade = [], showVol
           {showVolume && <span className="absolute bottom-0 left-0">vol</span>}
         </div>
       </div>
-      <div className="flex justify-between pr-16 text-xs text-fg-muted">
-        <span>{timeLabel(candles[0].time)}</span>
-        {candles.length > 2 && <span>{timeLabel(middle.time)}</span>}
-        <span>{timeLabel(candles.at(-1)!.time)}</span>
+      <div className="pr-16 text-xs text-fg-muted">
+        {/* Span only the drawn candles: a short run does not fill the plot. */}
+        <div className="flex min-w-max justify-between gap-2" style={{ width: `${(candles.length * step * 100) / W}%` }}>
+          <span>{timeLabel(candles[0].time)}</span>
+          {candles.length > 8 && <span>{timeLabel(middle.time)}</span>}
+          <span>{timeLabel(candles.at(-1)!.time)}</span>
+        </div>
       </div>
     </div>
   );
