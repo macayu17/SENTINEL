@@ -13,6 +13,7 @@ TAKER_FEE_PER_SHARE = 0.003
 MAKER_REBATE_PER_SHARE = 0.002
 MAX_TAKER_FEE_NOTIONAL_PCT = 0.01
 REFERENCE_WEIGHT = 0.8  # how far professionals trust the public reference over this book's own queues
+MAX_WAKEUP_PACE = 4.0  # wake-ups speed up with the market only this far; beyond it, agents trade more per wake-up
 
 
 class BaseAgent(ABC):

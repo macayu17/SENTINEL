@@ -197,11 +197,26 @@ def test_sandbox_session_profile_tracks_intraday_activity_curve():
     simulator.kernel.current_time = 50
     assert simulator._session_profile() == ("CONTINUOUS", 0.85)
 
-    simulator.kernel.current_time = 95
+    simulator.kernel.current_time = 90
     assert simulator._session_profile() == ("CLOSE", 1.35)
     state = simulator.get_market_state()
     assert state["session_phase"] == "CLOSE"
     assert state["activity_multiplier"] == 1.35
+
+
+def test_trading_speeds_up_into_the_bell_instead_of_stopping_early():
+    simulator = MarketSimulator([], duration_seconds=1_000)
+    pace = []
+    for second in range(900, 990, 10):
+        simulator.kernel.current_time = second
+        phase, activity = simulator._session_profile()
+        assert phase == "CLOSE"
+        pace.append(activity)
+
+    assert pace == sorted(pace)
+    assert pace[-1] > 5 * 0.85  # the last minutes trade several times faster than midday
+    simulator.kernel.current_time = 990
+    assert simulator._session_profile()[0] == "SQUAREOFF"
 
 
 def test_seeded_simulator_reset_reproduces_initial_wakeup_schedule():

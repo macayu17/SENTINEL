@@ -1,7 +1,7 @@
 """Noise agent — generates random orders at a configurable rate."""
 
 from typing import List, Dict
-from .base_agent import BaseAgent
+from .base_agent import MAX_WAKEUP_PACE, BaseAgent
 from .risk import TICK, AgentRiskProfile, displayed_depth_for_side, round_lot
 from ..market.order import Order, OrderSide, OrderType
 
@@ -23,7 +23,7 @@ class NoiseAgent(BaseAgent):
         self,
         agent_id: str,
         initial_capital: float = 100_000.0,
-        order_rate: float = 0.1,
+        order_rate: float = 0.06,
         min_size: int = 10,
         max_size: int = 200,
     ) -> None:
@@ -34,10 +34,10 @@ class NoiseAgent(BaseAgent):
         self.max_size = max_size
         self._side: OrderSide | None = None  # side of the last order: the next is often its continuation
         self.risk_profile = AgentRiskProfile(
-            max_inventory=max(1_000, max_size * 5),
+            max_inventory=max(1_500, max_size * 8),
             base_order_size=max_size,
             min_order_size=min_size,
-            participation_rate=0.03,
+            participation_rate=0.15,
             max_active_orders=2,
             stale_ticks=5,
         )
@@ -48,19 +48,21 @@ class NoiseAgent(BaseAgent):
 
         move = abs(float(market_state.get("recent_price_change") or 0.0))
         attention = 1.0 + min(3.0, (move / 0.0004) ** 2)
-        if self.rng.random() > self.order_rate * attention:
+        rush = max(1.0, float(market_state.get("activity_multiplier") or 1.0) / MAX_WAKEUP_PACE)
+        if self.rng.random() > self.order_rate * max(attention, rush):
             return orders
 
         side = self._side = self._pick_side(market_state)
         volatility = float(market_state.get("volatility", 0.0) or 0.0)
         max_child = self.risk_profile.target_size(
             side=side,
-            position=self.position,
+            position=0,  # a crowd of strangers: what others hold does not shrink the next order
             available_depth=displayed_depth_for_side(market_state, side),
             volatility=volatility,
             active_orders=self.active_orders,
             aggression=self.rng.uniform(0.6, 1.4),
         )
+        max_child = min(max_child, self.risk_profile.remaining_capacity(side, self.position, self.active_orders))
         if max_child <= 0:
             return orders
         # Many real trades are for exactly one round lot; the rest have a long tail.
@@ -98,6 +100,8 @@ class NoiseAgent(BaseAgent):
         return orders
 
     def _pick_side(self, market_state: Dict) -> OrderSide:
+        if self.rng.random() < self.risk_profile.inventory_ratio(self.position) ** 2:
+            return OrderSide.SELL if self.position > 0 else OrderSide.BUY  # earlier buyers sell again
         draw = self.rng.random()
         flow = float(market_state.get("recent_signed_volume") or 0.0)
         if draw < CONTINUE_ORDER and self._side is not None:

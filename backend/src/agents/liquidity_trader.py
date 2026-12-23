@@ -21,7 +21,7 @@ class LiquidityTraderAgent(BaseAgent):
         agent_id: str,
         initial_capital: float = 2_000_000.0,
         wakeup_interval: float = 1.5,
-        start_probability: float = 0.02,
+        start_probability: float = 0.002,
         min_parent_qty: int = 2_000,
         max_parent_qty: int = 10_000,
         min_child_qty: int = 50,
@@ -53,8 +53,13 @@ class LiquidityTraderAgent(BaseAgent):
 
         if self._remaining_parent_qty <= 0:
             if self.rng.random() < self.start_probability:
-                self._active_side = self.rng.choice([OrderSide.BUY, OrderSide.SELL])
-                self._remaining_parent_qty = self.rng.randint(self.min_parent_qty, self.max_parent_qty)
+                side = self.rng.choice([OrderSide.BUY, OrderSide.SELL])
+                room = self.risk_profile.remaining_capacity(side, self.position)
+                if room < self.min_parent_qty:  # an order it cannot finish would freeze it for the day
+                    side = OrderSide.SELL if side == OrderSide.BUY else OrderSide.BUY
+                    room = self.risk_profile.remaining_capacity(side, self.position)
+                self._active_side = side
+                self._remaining_parent_qty = min(room, self.rng.randint(self.min_parent_qty, self.max_parent_qty))
             return orders
         if self._active_side is None:
             self._remaining_parent_qty = 0

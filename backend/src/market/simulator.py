@@ -28,6 +28,7 @@ from ..agents import (
     SentimentAgent,
     SpoofingAgent,
 )
+from ..agents.base_agent import MAX_WAKEUP_PACE
 from ..agents.risk import enforce_trading_rules
 from ..utils.logger import get_logger
 
@@ -108,6 +109,8 @@ class MarketSimulator:
         self._samples: List[Dict[str, Any]] = []  # one compact row per step, for reports
         self._all_trades: List[Trade] = []
         self._recent_volume_history: deque[tuple[float, int]] = deque(maxlen=2_000)
+        self._flow_window: deque[tuple[float, int]] = deque()  # the last ten seconds, with a running total
+        self._flow_total: int = 0
         self._submitted_order_count: int = 0
         self._matched_order_count: int = 0
         self._cancel_request_count: int = 0
@@ -158,6 +161,8 @@ class MarketSimulator:
         self._samples.clear()
         self._all_trades.clear()
         self._recent_volume_history.clear()
+        self._flow_window.clear()
+        self._flow_total = 0
         self._submitted_order_count = 0
         self._matched_order_count = 0
         self._cancel_request_count = 0
@@ -255,7 +260,9 @@ class MarketSimulator:
             return
 
         target = max(1, round(VENUE_LEVEL_SIZE * target_multiplier))
-        increment = max(1, math.ceil(target * VENUE_REFILL_RATE))
+        # The people posting orders are busier into the close too, not only the ones hitting them.
+        busier = max(1.0, self._session_profile()[1] / 1.5)
+        increment = max(1, math.ceil(target * min(1.0, VENUE_REFILL_RATE * busier)))
         resting: Dict[tuple, int] = {}
         for order in book.bids + book.asks:
             if order.agent_id == "SEED":
@@ -619,7 +626,7 @@ class MarketSimulator:
             self.current_price = trade.price
             self._price_history.append(self.current_price)
             signed_qty = trade.quantity if order.side == OrderSide.BUY else -trade.quantity
-            self._recent_volume_history.append((self.current_time, signed_qty))
+            self._record_flow(signed_qty)
             if reference_mid and reference_mid > 0:
                 self._slippage_bps_samples.append(
                     abs(trade.price - reference_mid) / reference_mid * 10_000
@@ -756,6 +763,13 @@ class MarketSimulator:
             status="resting",
         )
 
+    def _record_flow(self, signed_quantity: int) -> None:
+        """Remember one trade's signed size. Every wake-up reads the ten-second total, so keep it running."""
+        entry = (self.current_time, signed_quantity)
+        self._recent_volume_history.append(entry)
+        self._flow_window.append(entry)
+        self._flow_total += signed_quantity
+
     def _trigger_stop_orders(self) -> None:
         """Convert stops the last print has breached into market orders.
 
@@ -829,6 +843,8 @@ class MarketSimulator:
     def _prune_inactive_orders(self) -> None:
         """Remove filled or cancelled resting orders from agent-side tracking."""
         for agent in self.agents:
+            if not agent.active_orders:
+                continue
             inactive_ids = [
                 order_id
                 for order_id, order in agent.active_orders.items()
@@ -924,8 +940,10 @@ class MarketSimulator:
         interval = getattr(agent, "wakeup_interval", 1.0)
         jitter = self.rng.uniform(0.9, 1.1)
         _, activity_multiplier = self._session_profile()
+        # A busy close brings more traders, not faster reflexes: quoting bots already react several times a second.
+        pace = min(MAX_WAKEUP_PACE if interval >= 0.5 else 1.5, activity_multiplier)
         self.kernel.schedule(
-            interval * jitter / activity_multiplier,
+            interval * jitter / pace,
             EventType.WAKEUP,
             self._agent_wakeup,
             agent,
@@ -1043,10 +1061,11 @@ class MarketSimulator:
             return "PREOPEN", 1.2  # order accumulation; nothing trades until uncrossing
         if progress < 0.1:
             return "OPEN", 1.5
-        if progress >= 0.97:
+        if progress >= 0.99:
             return "SQUAREOFF", 1.6  # broker auto-square-off window for intraday books
         if progress >= 0.9:
-            return "CLOSE", 1.35
+            # The closing rush: real volume in the last minutes runs several times the midday rate.
+            return "CLOSE", round(1.35 + 13.0 * (progress - 0.9) / 0.09, 2)
         return "CONTINUOUS", 0.85
 
     def step(self) -> Dict:
@@ -1131,13 +1150,8 @@ class MarketSimulator:
                 self._price_history[-1] - self._price_history[-5]
             ) / self._price_history[-5]
 
-        volume_window = 10.0
-        current_time = self.current_time
-        recent_signed_volume = 0
-        for timestamp, quantity in reversed(self._recent_volume_history):
-            if current_time - timestamp > volume_window:
-                break
-            recent_signed_volume += quantity
+        while self._flow_window and self.current_time - self._flow_window[0][0] > 10.0:
+            self._flow_total -= self._flow_window.popleft()[1]
 
         bid_sum = sum(level["size"] for level in depth_data["bids"])
         ask_sum = sum(level["size"] for level in depth_data["asks"])
@@ -1184,7 +1198,7 @@ class MarketSimulator:
             "bid_levels": depth_data["bids"],
             "ask_levels": depth_data["asks"],
             "order_book_imbalance": imbalance,
-            "recent_signed_volume": recent_signed_volume,
+            "recent_signed_volume": self._flow_total,
             "recent_price_change": recent_price_change,
             "trade_rate_per_second": trade_rate_per_second,
             "total_depth": total_depth,

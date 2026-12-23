@@ -46,7 +46,7 @@ const PANELS: Array<[string, string]> = [
 
 const AGENTS: Array<[string, string, string, number]> = [
   ['Market maker', 'Keeps a buy and a sell order at four price levels each side, around its estimate of fair value: mostly the public reference price, partly the queues in this book. Leans its quotes away when it holds too much inventory, and widens them when the flow turns one-sided or volatility rises.', 'Supplies liquidity and earns the spread; real exchanges pay these firms to be there.', 3],
-  ['High-frequency trader (HFT)', 'The fastest bot (1 μs). Waits at the best price on the side that looks about to win, and pulls its order the moment public news moves against it. Crosses the spread only to take a quote the news has already left behind. Gets out fast: on a 5-tick stop, after 90 seconds, or if the signal reverses.', 'Shows how speed and queue position, not long-range prediction, make money in microstructure.', 2],
+  ['High-frequency trader (HFT)', 'The fastest bot (1 μs). Waits at the best price on the side that looks about to win, and pulls its order the moment public news moves against it. Crosses the spread only to take a quote the news has already left behind, a race it usually loses to other firms. Its price model is good but not perfect. Gets out fast: on a 5-tick stop, after 90 seconds, or if the signal reverses.', 'Shows how speed and queue position, not long-range prediction, make money in microstructure.', 2],
   ['Institutional', 'Has to buy or sell a big block, sliced into small child orders on a schedule (TWAP: time-weighted average price). Keeps a mostly hidden order waiting at the best price, crosses the spread only when it falls behind, and varies its timing so others cannot spot a rhythm. When one order is done, the next comes in later.', 'Big funds move prices just by needing to trade; this is the main source of one-way pressure.', 2],
   ['Retail', 'Small, occasional orders, more often just after the price has moved, usually with the trend on its own chart. Has a stop-loss, and sells winners about 1.5 times as readily as losers.', 'The everyday investor: small, slow, and biased in the way real brokerage records show.', 10],
   ['Informed', 'Gets an occasional noisy peek at the hidden fair value and trades when the gap beats its costs, aggressively if the gap is large. Only active with informed access on.', 'Information is an edge; these bots move the price towards fair value before the public catches up.', 3],
@@ -62,8 +62,8 @@ const PHASES = [
   ['Pre-open', 'Market-open scenario only, the first 4% of the run. Orders collect but nothing trades; then a single auction price clears as much as possible.'],
   ['Open', 'Up to 10% of the run. Bots are 1.5 times as busy as usual, like the real opening rush.'],
   ['Continuous', 'The middle of the day. Normal matching, slightly quieter activity.'],
-  ['Close', 'The last 10%. Activity picks up again.'],
-  ['Square-off', 'The last 3%. Like a broker\'s intraday rule, every open position is closed at market, so the bots finish flat.'],
+  ['Close', 'The last 10%. Trading speeds up all the way to the bell, as it does on real exchanges, where the final minutes are the busiest of the day.'],
+  ['Square-off', 'The last 1%. Like a broker\'s intraday rule, every open position is closed at market, so the bots finish flat.'],
 ];
 
 const FEATURE_GROUPS: Array<[string, string, string[]]> = [
@@ -115,7 +115,7 @@ const FAQ: Array<[string, ReactNode]> = [
   ['The dashboard is empty or says it is waiting.', <>The page needs the backend running and a session started. Start one from <Link href="/start">the start page</Link>. If you run locally, check the backend is on port 8000 (or whatever <code>NEXT_PUBLIC_API_URL</code> points to).</>],
   ['The stress panel says it is learning what is normal.', <>It is learning what is normal. Each run needs one simulated minute of history, about six seconds at 1×, before the model starts scoring, because it was trained with at least that much. A warning before then would be a guess.</>],
   ['Why is there a warning when the price looks calm?', <>The warning is about liquidity, not price. The price can sit still while the waiting orders thin out. Also, after an unusually quiet minute, even a return to normal spreads can count as a jump; the model knows this and raises caution early.</>],
-  ['Why do almost all bots lose money?', <>Trading costs money: every time a bot crosses the spread it pays it, plus a small fee. The ones that are faster (HFTs) or know something (informed traders) tend to come out ahead. Market makers earn the spread and a small rebate, but lose most of it back to those two, so they usually end a day close to break-even.</>],
+  ['Why do almost all bots lose money?', <>Trading costs money: every time a bot crosses the spread it pays it, plus a small fee. The ones that know something (informed traders) usually come out ahead. Market makers earn the spread and a small rebate, and HFTs earn a sliver per share from speed. Both win on most days, not every day: they compete with other firms, and better-informed traders take some of it back. Real firms look steadier than this because they spread the same small edge over thousands of stocks.</>],
   ['Can I trust the profit numbers?', <>Only as a comparison between bots in this simulation. It is one synthetic run; nothing here says a strategy would make money in a real market.</>],
   ['Docker says the port is in use.', <>Another app holds port 3000 or 8000. Stop it, or run the backend with <code>--port 8765</code> and start the frontend with <code>NEXT_PUBLIC_API_URL=http://127.0.0.1:8765</code> and <code>NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8765</code>.</>],
 ];

@@ -8,7 +8,7 @@ from backend.src.agents.liquidity_trader import LiquidityTraderAgent
 from backend.src.agents.market_maker import MarketMakerAgent
 from backend.src.agents.mean_reversion import MeanReversionAgent
 from backend.src.agents.momentum import MomentumAgent
-from backend.src.agents.noise import NoiseAgent
+from backend.src.agents.noise import CONTINUE_ORDER, FOLLOW_CROWD, NoiseAgent
 from backend.src.agents.retail import RetailAgent
 from backend.src.agents.risk import NORMAL_VOLATILITY, AgentRiskProfile
 from backend.src.agents.sentiment import SentimentAgent
@@ -38,7 +38,7 @@ def _state(**overrides):
 def test_realistic_agents_expose_shared_risk_profile():
     agents = [
         MarketMakerAgent("MM"),
-        HFTAgent("HFT"),
+        HFTAgent("HFT", race_win=1.0, model_error_ticks=0.0),
         InstitutionalAgent("INST"),
         RetailAgent("RET"),
         NoiseAgent("NOISE"),
@@ -146,7 +146,7 @@ def _book(bid, bid_size, ask, ask_size, **overrides):
 
 
 def test_hft_quotes_the_favoured_side_and_improves_a_wide_spread():
-    agent = HFTAgent("HFT_PASSIVE")
+    agent = HFTAgent("HFT_PASSIVE", race_win=1.0, model_error_ticks=0.0)
 
     orders = agent.decide_action(_book(99.99, 1000, 100.01, 200))  # thin ask: mid leans up
 
@@ -157,7 +157,7 @@ def test_hft_quotes_the_favoured_side_and_improves_a_wide_spread():
 
 
 def test_hft_never_crosses_the_spread_to_open_a_position():
-    agent = HFTAgent("HFT_PASSIVE_ONLY")
+    agent = HFTAgent("HFT_PASSIVE_ONLY", race_win=1.0, model_error_ticks=0.0)
 
     assert agent.decide_action(_book(99.99, 500, 100.0, 450)) == []  # balanced: no edge
     orders = agent.decide_action(_book(99.99, 2_000, 100.0, 100))  # ask queue about to clear
@@ -182,7 +182,7 @@ def test_hft_works_a_passive_exit_then_bails_at_the_holding_limit():
 
 
 def test_hft_keeps_a_backed_quote_until_the_touch_moves():
-    agent = HFTAgent("HFT_KEEP")
+    agent = HFTAgent("HFT_KEEP", race_win=1.0, model_error_ticks=0.0)
     state = _book(99.99, 1000, 100.01, 200)
     quote = agent.decide_action(state)[0]
     agent.active_orders = {quote.order_id: quote}
@@ -393,7 +393,7 @@ def test_market_maker_keeps_at_least_a_tick_of_edge_on_both_sides():
 
 
 def test_hft_takes_a_stale_quote_only_when_the_gap_beats_its_costs():
-    stale, fair = HFTAgent("HFT_SNIPE"), HFTAgent("HFT_FAIR")
+    stale, fair = HFTAgent("HFT_SNIPE", race_win=1.0, model_error_ticks=0.0), HFTAgent("HFT_FAIR", race_win=1.0, model_error_ticks=0.0)
 
     taken = stale.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.06))
     waits = fair.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.02))
@@ -404,7 +404,7 @@ def test_hft_takes_a_stale_quote_only_when_the_gap_beats_its_costs():
 
 
 def test_hft_pulls_a_quote_once_fair_value_moves_through_it():
-    agent = HFTAgent("HFT_PULL")
+    agent = HFTAgent("HFT_PULL", race_win=1.0, model_error_ticks=0.0)
     agent.position, agent.avg_entry_price = 100, 100.0
     offer = agent.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.0))[0]
     agent.active_orders = {offer.order_id: offer}
@@ -522,3 +522,80 @@ def test_noise_flow_arrives_in_same_side_runs():
 
     assert 0.6 < repeats < 0.9  # traders split orders, so signs persist
     assert 0.35 < sides.count(OrderSide.BUY) / len(sides) < 0.65
+
+
+def _noise_orders(position, rounds=600):
+    agent = NoiseAgent("NOISE_CROWD", order_rate=1.0)
+    agent.set_random_seed(9)
+    agent.position = position
+    return [o for _ in range(rounds) for o in agent.decide_action(_state())]
+
+
+def test_noise_order_sizes_do_not_depend_on_what_the_crowd_already_holds():
+    share = {p: sum(o.quantity == 100 for o in _noise_orders(p)) / 600 for p in (0, 900)}
+
+    assert share[0] > 0.4  # one round lot is the most common order there is
+    assert share[900] > 0.4
+
+
+def test_noise_crowd_sells_again_what_it_bought():
+    sides = [o.side for o in _noise_orders(position=1_300)]
+
+    assert sides.count(OrderSide.SELL) > 0.7 * len(sides)
+
+
+def test_hft_loses_most_races_for_a_stale_quote_to_other_firms():
+    agent = HFTAgent("HFT_RACE", model_error_ticks=0.0)
+    agent.set_random_seed(3)
+    taken = 0
+    for i in range(400):
+        state = _state(best_bid=99.99, best_ask=100.01, reference_price=100.05 + i * 1e-6)
+        first = [o for o in agent.decide_action(state) if o.order_type == OrderType.IOC]
+        again = [o for o in agent.decide_action(state) if o.order_type == OrderType.IOC]
+        assert not again  # one race per piece of news, not a new try at every wake-up
+        taken += bool(first)
+
+    assert 0.15 < taken / 400 < 0.35
+
+
+def test_hft_model_is_good_but_not_perfect():
+    agent = HFTAgent("HFT_MODEL", race_win=0.0)
+    agent.set_random_seed(3)
+    sides = [o.side for i in range(400) for o in agent.decide_action(
+        _state(best_bid=99.99, best_ask=100.01, reference_price=100.004 + i * 1e-6))]
+
+    assert 0.05 < sides.count(OrderSide.SELL) / len(sides) < 0.45  # usually right, sometimes wrong
+
+
+def test_liquidity_trader_only_takes_on_orders_it_can_finish():
+    agent = LiquidityTraderAgent("LT_FULL", start_probability=1.0)
+    agent.set_random_seed(4)
+    agent.position = agent.risk_profile.max_inventory - 500  # nearly as long as it may get
+
+    for _ in range(50):
+        agent.decide_action(_state())
+        assert agent._active_side == OrderSide.SELL  # room to buy only 500: it would freeze half-done
+        agent._active_side, agent._remaining_parent_qty = None, 0
+
+
+def test_noise_trades_more_per_wakeup_when_the_market_is_busiest():
+    def orders(activity):
+        agent = NoiseAgent("NOISE_RUSH")
+        agent.set_random_seed(6)
+        return sum(len(agent.decide_action(_state(activity_multiplier=activity))) for _ in range(2_000))
+
+    assert 2.5 < orders(12.0) / orders(1.0) < 3.5
+
+
+def test_part_of_the_noise_crowd_always_decides_for_itself():
+    assert CONTINUE_ORDER + FOLLOW_CROWD <= 0.9  # otherwise a big crowd only ever chases itself
+
+
+def test_a_price_move_does_not_multiply_the_closing_rush():
+    def orders(**state):
+        agent = NoiseAgent("NOISE_FEEDBACK")
+        agent.set_random_seed(6)
+        return sum(len(agent.decide_action(_state(**state))) for _ in range(2_000))
+
+    rush = orders(activity_multiplier=12.0)
+    assert orders(activity_multiplier=12.0, recent_price_change=0.0004) < 1.2 * rush  # else moves feed on themselves

@@ -30,6 +30,8 @@ class HFTAgent(BaseAgent):
         reversal_threshold: float = 0.95,
         stop_ticks: int = 5,
         max_hold_seconds: float = 90.0,
+        race_win: float = 0.25,
+        model_error_ticks: float = 0.95,
     ) -> None:
         super().__init__(agent_id, "HFT", initial_capital)
         self.wakeup_interval = 0.2
@@ -38,7 +40,12 @@ class HFTAgent(BaseAgent):
         self.reversal_threshold = reversal_threshold
         self.stop_ticks = stop_ticks
         self.max_hold_seconds = max_hold_seconds
+        self.race_win = race_win
+        self.model_error_ticks = model_error_ticks
         self._entry_time: Optional[float] = None
+        self._raced: Optional[float] = None  # the last public value it raced for
+        self._priced: Optional[float] = None  # the public value its current error belongs to
+        self._error = 0.0
         self.risk_profile = AgentRiskProfile(
             max_inventory=position_limit,
             base_order_size=200,
@@ -48,13 +55,25 @@ class HFTAgent(BaseAgent):
             stale_ticks=1,
         )
 
+    def _with_model_error(self, market_state: Dict) -> Dict:
+        """The state as this firm's pricing model sees it: right on average, off by about a tick each time."""
+        reference = market_state.get("reference_price")
+        if reference is None:
+            return market_state
+        if reference != self._priced:
+            self._priced, self._error = reference, self.rng.gauss(0.0, self.model_error_ticks * TICK)
+        return {**market_state, "reference_price": reference + self._error}
+
     def _signal(self, market_state: Dict) -> float:
         """Fair-value offset from mid in half-spreads: +1 means it sits on the ask."""
         half = max(TICK / 2, float(market_state.get("spread") or TICK) / 2)
         return (self._fair_value(market_state) - self._mid(market_state)) / half
 
     def _stale_quote_order(self, market_state: Dict) -> Optional[Order]:
-        """Latency arbitrage: take a touch price the public reference has moved through."""
+        """Latency arbitrage: take a touch price the public reference has moved through.
+
+        Many firms see the same gap, so each piece of news is one race and most are lost.
+        """
         reference = market_state.get("reference_price")
         best_bid, best_ask = market_state.get("best_bid"), market_state.get("best_ask")
         if reference is None or best_bid is None or best_ask is None:
@@ -66,6 +85,11 @@ class HFTAgent(BaseAgent):
             side, limit = OrderSide.SELL, math.ceil((reference + cost) / TICK) * TICK
         else:
             return None
+        if reference == self._raced:
+            return None
+        self._raced = reference
+        if self.rng.random() >= self.race_win:
+            return None  # another firm got there first
         return self._entry_order(market_state, side, OrderType.IOC, round(limit, 2), aggression=2.0)
 
     @classmethod
@@ -97,6 +121,7 @@ class HFTAgent(BaseAgent):
         closing = self._close_out(market_state)
         if closing is not None:
             return closing
+        market_state = self._with_model_error(market_state)
         now = float(market_state.get("current_time", 0.0))
         signal = self._signal(market_state)
 
@@ -133,6 +158,7 @@ class HFTAgent(BaseAgent):
         """Pull resting quotes once the touch moves away or the signal no longer backs them."""
         if not self.active_orders:
             return []
+        market_state = self._with_model_error(market_state)
         signal = self._signal(market_state)
         if self.position == 0:
             backed = all(

@@ -22,7 +22,7 @@ class SentimentAgent(BaseAgent):
         initial_capital: float = 500_000.0,
         lookback: int = 20,
         position_limit: int = 1000,
-        order_size: int = 80,
+        order_size: int = 100,
         herding_probability: float = 0.70,
         regime_switch_prob: float = 0.02,
         action_probability: float = 0.15,
@@ -45,7 +45,7 @@ class SentimentAgent(BaseAgent):
             max_inventory=position_limit,
             base_order_size=order_size,
             min_order_size=max(5, order_size // 8),
-            participation_rate=0.03,
+            participation_rate=0.15,
             max_active_orders=2,
             stale_ticks=5,
         )

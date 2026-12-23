@@ -448,3 +448,46 @@ def test_displayed_volatility_reads_replayed_prices_as_one_minute_bars():
 
 def test_displayed_volatility_waits_for_half_a_minute_of_prices():
     assert _simulator_with_prices([100.0, 101.0] * 10).realized_volatility() == 0.0
+
+
+def test_the_closing_rush_brings_more_trading_not_faster_reflexes():
+    from backend.src.agents.hft_agent import HFTAgent
+
+    agents = [HFTAgent("HFT_CLOSE"), NoiseAgent("NOISE_CLOSE")]
+    simulator = MarketSimulator(agents, duration_seconds=1_000, seed=1)
+    simulator.running = True
+    simulator.kernel.current_time = 985.0
+    simulator.kernel.queue.clear()
+    for agent in agents:
+        simulator._agent_wakeup(agent)
+    gap = {e.data.agent_id: e.timestamp - 985.0 for e in simulator.kernel.queue if e.event_type.name == "WAKEUP"}
+
+    assert 0.2 < gap["NOISE_CLOSE"] < 0.3  # normally about a second; much faster would swamp a 200-bot run
+    assert gap["HFT_CLOSE"] > 0.1    # already reacts five times a second
+
+
+def test_recent_flow_counts_every_trade_of_the_last_ten_seconds():
+    simulator = MarketSimulator([], duration_seconds=1_000)
+    for i in range(3_000):  # a closing rush: 300 trades a second
+        simulator.kernel.current_time = 500 + i / 300
+        simulator._record_flow(100)
+
+    assert simulator.get_market_state()["recent_signed_volume"] == 300_000
+    simulator.kernel.current_time = 515.0
+    assert simulator.get_market_state()["recent_signed_volume"] == pytest.approx(150_000, abs=200)
+    simulator.reset()
+    assert simulator.get_market_state()["recent_signed_volume"] == 0
+
+
+def test_the_book_refills_faster_in_the_closing_rush():
+    def depth_one_second_after_a_sweep(time):
+        simulator = MarketSimulator([], duration_seconds=1_000)
+        simulator.kernel.current_time = time
+        simulator.order_book.bids.clear()
+        simulator.order_book.asks.clear()
+        simulator.order_book._depth_cache.clear()
+        simulator._ensure_liquidity_floor()
+        return sum(order.quantity for order in simulator.order_book.bids)
+
+    # Both sides of the market get busier into the bell; if only takers did, the book would empty.
+    assert depth_one_second_after_a_sweep(980.0) > 3 * depth_one_second_after_a_sweep(500.0)

@@ -27,7 +27,7 @@ class OracleConfig:
     jump_rate: float = 1 / 1800          # news events per second (~13 per session)
     jump_sigma_pct: float = 0.0010       # jump size, as a fraction of the value
     public_lag_seconds: int = 30         # how stale the publicly known value is
-    vol_of_vol: float = 0.5              # spread of log-volatility: calm and busy spells
+    vol_of_vol: float = 0.30             # spread of log-volatility: calm and busy spells
     vol_memory_seconds: float = 600.0    # how long a calm or busy spell lasts
 
 

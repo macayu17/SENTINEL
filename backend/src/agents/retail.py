@@ -24,7 +24,7 @@ class RetailAgent(BaseAgent):
         initial_capital: float = 50_000.0,
         stop_loss: float = 0.02,
         take_profit: float = 0.05,
-        order_size: int = 50,
+        order_size: int = 100,
         seconds_between_trades: float = 600.0,
         patience_seconds: float = 900.0,
     ) -> None:
@@ -43,7 +43,7 @@ class RetailAgent(BaseAgent):
             max_inventory=max(500, order_size * 10),
             base_order_size=order_size,
             min_order_size=max(1, order_size // 5),
-            participation_rate=0.02,
+            participation_rate=0.15,
             max_active_orders=1,
             stale_ticks=5,
         )
