@@ -20,7 +20,7 @@ class InformedAgent(BaseAgent):
         self,
         agent_id: str,
         initial_capital: float = 5_000_000.0,
-        signal_probability: float = 0.01,
+        signal_probability: float = 0.005,
         signal_duration: int = 120,
         max_position: int = 5000,
     ) -> None:

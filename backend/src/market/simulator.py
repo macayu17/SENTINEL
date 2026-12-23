@@ -1065,14 +1065,13 @@ class MarketSimulator:
             self._run_opening_auction()
         self._last_session_phase = phase
 
-        # Advance oracle
+        # Agents have had a second to act on public news; the venue arbitrages what they left.
+        if not self.historical_prices:
+            self._apply_reference_flow()
         if self.oracle.enabled:
             self.oracle.advance(dt=1.0)
-
         if self.historical_prices:
             self._apply_historical_reference()
-        else:
-            self._apply_reference_flow()
         self._apply_scenario_driver()
         self._ensure_liquidity_floor()
 
@@ -1093,8 +1092,7 @@ class MarketSimulator:
         self._samples.append(self._sample(state))
         return state
 
-    @staticmethod
-    def _sample(state: Dict[str, Any]) -> Dict[str, Any]:
+    def _sample(self, state: Dict[str, Any]) -> Dict[str, Any]:
         """The per-step fields reports and validation metrics need — not the whole snapshot."""
         liquidity = state["scenario"].get("liquidity", {})
         return {
@@ -1104,7 +1102,7 @@ class MarketSimulator:
             "depth": state["total_depth"],
             "imbalance": state["order_book_imbalance"],
             "signed_volume": state["recent_signed_volume"],
-            "volatility": state["volatility"],
+            "volatility": self.realized_volatility(),
             "trade_rate_per_second": state["trade_rate_per_second"],
             "scenario_phase": state["scenario"]["phase"],
             "baseline_depth": liquidity.get("baseline_depth"),
@@ -1173,6 +1171,11 @@ class MarketSimulator:
             "venue": self.venue,
             "current_time": self.current_time,
             "mid_price": mid_price,
+            "reference_price": (
+                self.oracle.public_value
+                if self.oracle.enabled and not self.historical_prices
+                else self.current_price
+            ),
             "best_bid": None if preopen else self.order_book.best_bid,
             "best_ask": None if preopen else self.order_book.best_ask,
             "spread": 0.0 if preopen else (self.order_book.spread or 0.0),
@@ -1314,17 +1317,27 @@ class MarketSimulator:
             "cancel_to_trade_ratio": round(self._cancel_request_count / max(1, len(self._all_trades)), 6),
             "depth_imbalance_mean": mean(column("imbalance")),
             "signed_volume_abs_mean": mean([abs(value) for value in column("signed_volume")]),
-            "volatility_mean": mean(column("volatility")),
+            "volatility_mean": round(self.realized_volatility(window=len(samples)), 6),
             "impact_bps_mean": mean(impact_bps),
             "slippage_bps_mean": mean(self._slippage_bps_samples),
         }
 
-    def _compute_volatility(self) -> float:
-        """Annualized volatility of the last 20 recorded price samples.
+    def realized_volatility(self, window: int = 300) -> float:
+        """Annualized volatility of the last `window` steps, comparable with a quoted stock volatility."""
+        prices = [sample["price"] for sample in self._samples[-(window + 1):]]
+        if len(prices) < 31:
+            return 0.0
+        squares = [math.log(after / before) ** 2 for before, after in zip(prices, prices[1:]) if before > 0 and after > 0]
+        # shortcut: a replayed row counts as a one-minute bar, read the real interval if imports ever carry one
+        steps_per_year = 252 * 390 * (1 if self.historical_prices else 60)
+        return math.sqrt(sum(squares) / max(1, len(squares)) * steps_per_year)
 
-        ponytail: samples mix trade prints and per-step mids, and the 252*390
-        factor treats them as one-minute bars. The number is a consistent
-        stress gauge the agents are tuned against, not a calibrated estimate.
+    def _compute_volatility(self) -> float:
+        """Internal stress gauge from the last 20 recorded price samples, for agents only.
+
+        Samples mix trade prints and per-step mids, and the 252*390 factor treats
+        them as one-minute bars, so the number runs far below a real annualized
+        volatility. The agents are tuned to it; people are shown realized_volatility.
         """
         window = list(self._price_history)[-20:]
         if len(window) < 20:
@@ -1375,7 +1388,7 @@ def get_sandbox_presets() -> Dict:
             "agents": {"MarketMaker": 3, "HFT": 2, "Institutional": 2, "Retail": 10, "Informed": 3,
                        "Noise": 10, "Momentum": 2, "MeanReversion": 2, "Spoofing": 0, "Sentiment": 5,
                        "LiquidityTrader": 1},
-            "oracle": False, "latency": "deterministic",
+            "oracle": True, "latency": "deterministic",
         },
         "institutional": {
             "name": "Institutional", "description": "80 agents — deep market", "icon": "🏦",

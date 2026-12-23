@@ -2,23 +2,27 @@
 
 from typing import List, Dict
 from .base_agent import BaseAgent
-from .risk import TICK, AgentRiskProfile, displayed_depth_for_side
+from .risk import TICK, AgentRiskProfile, displayed_depth_for_side, round_lot
 from ..market.order import Order, OrderSide, OrderType
+
+FOLLOW_CROWD = 0.55    # chance an order goes with the last ten seconds of flow
+CONTINUE_ORDER = 0.30  # chance it is another slice of the same trader's order
 
 
 class NoiseAgent(BaseAgent):
     """
-    Submits random orders to provide background liquidity / noise.
-    50% market orders, 50% limit orders, random sizes between min/max.
-    Activity jumps after large price moves (attention-driven trading), the
-    self-excitation behind volatility clustering, and passive orders sit mostly
-    at the first tick with a thinning tail, as in real limit-order data.
+    A stream of small unrelated traders with no view on value.
+    50% market orders, 50% limit orders, mostly around 100 shares with a few larger.
+    Each trader splits its orders and the crowd leans with recent flow, so buys
+    follow buys as they do in real trade data. Activity jumps after price moves
+    (attention-driven trading), and passive orders sit mostly at the first tick
+    with a thinning tail, as in real limit-order data.
     """
 
     def __init__(
         self,
         agent_id: str,
-        initial_capital: float = 20_000.0,
+        initial_capital: float = 100_000.0,
         order_rate: float = 0.1,
         min_size: int = 10,
         max_size: int = 200,
@@ -28,8 +32,9 @@ class NoiseAgent(BaseAgent):
         self.order_rate = order_rate
         self.min_size = min_size
         self.max_size = max_size
+        self._side: OrderSide | None = None  # side of the last order: the next is often its continuation
         self.risk_profile = AgentRiskProfile(
-            max_inventory=max(1_000, max_size * 10),
+            max_inventory=max(1_000, max_size * 5),
             base_order_size=max_size,
             min_order_size=min_size,
             participation_rate=0.03,
@@ -42,11 +47,11 @@ class NoiseAgent(BaseAgent):
         orders: List[Order] = []
 
         move = abs(float(market_state.get("recent_price_change") or 0.0))
-        attention = 1.0 + min(3.0, (move / 0.001) ** 2)
+        attention = 1.0 + min(3.0, (move / 0.0004) ** 2)
         if self.rng.random() > self.order_rate * attention:
             return orders
 
-        side = self.rng.choice([OrderSide.BUY, OrderSide.SELL])
+        side = self._side = self._pick_side(market_state)
         volatility = float(market_state.get("volatility", 0.0) or 0.0)
         max_child = self.risk_profile.target_size(
             side=side,
@@ -54,11 +59,14 @@ class NoiseAgent(BaseAgent):
             available_depth=displayed_depth_for_side(market_state, side),
             volatility=volatility,
             active_orders=self.active_orders,
-            aggression=self.rng.uniform(0.4, 1.0),
+            aggression=self.rng.uniform(0.6, 1.4),
         )
         if max_child <= 0:
             return orders
-        size = min(self.rng.randint(self.min_size, self.max_size), max_child)
+        # Many real trades are for exactly one round lot; the rest have a long tail.
+        draw = 100 if self.rng.random() < 0.5 else self.rng.lognormvariate(4.4, 0.8)
+        size = int(min(self.max_size, max(self.min_size, draw)))
+        size = round_lot(min(size, max_child), max_child)
 
         # 50% market, 50% limit
         if self.rng.random() < 0.5:
@@ -88,3 +96,16 @@ class NoiseAgent(BaseAgent):
             )
 
         return orders
+
+    def _pick_side(self, market_state: Dict) -> OrderSide:
+        draw = self.rng.random()
+        flow = float(market_state.get("recent_signed_volume") or 0.0)
+        if draw < CONTINUE_ORDER and self._side is not None:
+            return self._side
+        if draw > 1 - FOLLOW_CROWD and flow:
+            return OrderSide.BUY if flow > 0 else OrderSide.SELL
+        return self.rng.choice([OrderSide.BUY, OrderSide.SELL])
+
+    def reset(self) -> None:
+        super().reset()
+        self._side = None

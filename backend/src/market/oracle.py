@@ -25,8 +25,10 @@ class OracleConfig:
     observation_noise: float = 0.005
     enabled: bool = True
     jump_rate: float = 1 / 1800          # news events per second (~13 per session)
-    jump_sigma_pct: float = 0.0015       # jump size, as a fraction of the value
+    jump_sigma_pct: float = 0.0010       # jump size, as a fraction of the value
     public_lag_seconds: int = 30         # how stale the publicly known value is
+    vol_of_vol: float = 0.5              # spread of log-volatility: calm and busy spells
+    vol_memory_seconds: float = 600.0    # how long a calm or busy spell lasts
 
 
 class MeanRevertingOracle:
@@ -50,16 +52,23 @@ class MeanRevertingOracle:
         if seed is not None:
             self.rng = np.random.RandomState(seed)
         self.current_value = self.config.r_bar
+        self._log_vol = self.config.vol_of_vol ** 2  # start at the average level
         self._history = deque([self.current_value], maxlen=max(0, self.config.public_lag_seconds) + 1)
+        for _ in range(self.config.public_lag_seconds):
+            self.advance()  # the open is not the start of history: the public is already catching up
 
     def advance(self, dt: float = 1.0) -> float:
         """Advance the process by dt seconds and return the new fundamental value."""
         if self.config.enabled:
             drift = self.config.kappa * (self.config.r_bar - self.current_value) * dt
-            diffusion = self.config.sigma_s * np.sqrt(dt) * self.rng.randn()
+            # Log-volatility wanders, so big moves cluster; the exponent keeps the average at sigma_s.
+            memory, spread = dt / self.config.vol_memory_seconds, self.config.vol_of_vol
+            self._log_vol += -memory * self._log_vol + spread * np.sqrt(2 * memory) * self.rng.randn()
+            sigma = self.config.sigma_s * np.exp(self._log_vol - spread ** 2)
+            diffusion = sigma * np.sqrt(dt) * self.rng.randn()
             if self.rng.rand() < self.config.jump_rate * dt:
                 diffusion += self.config.jump_sigma_pct * self.current_value * self.rng.randn()
-            self.current_value = max(0.01, self.current_value + drift + diffusion)
+            self.current_value = max(0.01, float(self.current_value + drift + diffusion))
             self._history.append(self.current_value)
         return self.current_value
 

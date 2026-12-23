@@ -3,8 +3,8 @@
 from typing import List, Dict
 from collections import deque
 import math
-from .base_agent import BaseAgent
-from .risk import AgentRiskProfile
+from .base_agent import BaseAgent, TAKER_FEE_PER_SHARE
+from .risk import AgentRiskProfile, near_touch_price
 from ..market.order import Order, OrderSide, OrderType
 
 
@@ -12,8 +12,12 @@ class MeanReversionAgent(BaseAgent):
     """
     Buys when price touches the lower Bollinger Band with RSI < 30.
     Sells when price touches the upper Bollinger Band with RSI > 70.
-    Exits when price returns to the moving average, or stops out once price runs
-    `stop_std` band-widths past entry — the reversion thesis has failed.
+    Enters with a resting order, only when the distance back to the average pays
+    for a round trip and the public reference has not moved too: a price that
+    followed news is not stretched.
+    Exits with a resting order once price returns to the moving average, or stops
+    out at market once price runs `stop_std` band-widths past entry — the
+    reversion thesis has failed.
     """
 
     def __init__(
@@ -68,6 +72,7 @@ class MeanReversionAgent(BaseAgent):
 
     def decide_action(self, market_state: Dict) -> List[Order]:
         price = self._mid(market_state)
+        spread = float(market_state.get("spread", 0.02) or 0.02)
         self._price_history.append(price)
         orders: List[Order] = []
         closing = self._close_out(market_state)
@@ -98,21 +103,28 @@ class MeanReversionAgent(BaseAgent):
             sign = 1 if self.position > 0 else -1
             if self._stop_price is None:
                 self._stop_price = self.avg_entry_price - sign * self.stop_std * max(std, 0.01)
-            if sign * (price - sma) >= 0 or sign * (price - self._stop_price) <= 0:
+            if self._stopped_out(price):
                 order = self._exit_order(market_state, price, aggression=1.2)
                 if order is not None:
                     orders.append(order)
+            elif sign * (price - sma) >= 0 and not self.active_orders:
+                side = OrderSide.SELL if self.position > 0 else OrderSide.BUY
+                orders.append(Order(self.agent_id, side, OrderType.POST_ONLY,
+                                    near_touch_price(price, side, spread), abs(self.position)))
             return orders
 
         # ── Entry signals (only if flat) ────────────────────────────────
-        if self.position == 0 and std > 0:
+        round_trip = spread + 2 * TAKER_FEE_PER_SHARE
+        reference = float(market_state.get("reference_price") or sma)
+        stretched = abs(price - sma) > round_trip and (reference - price) * (sma - price) > 0
+        if self.position == 0 and not self.active_orders and std > 0 and stretched:
             # Buy at lower band with oversold RSI
             if price <= lower_band and rsi < self.rsi_oversold:
                 order = self._entry_order(
                     market_state,
                     OrderSide.BUY,
                     OrderType.LIMIT,
-                    round(price + 0.01, 2),
+                    near_touch_price(price, OrderSide.BUY, spread),
                     aggression=0.9,
                 )
                 if order is None:
@@ -125,7 +137,7 @@ class MeanReversionAgent(BaseAgent):
                     market_state,
                     OrderSide.SELL,
                     OrderType.LIMIT,
-                    round(price - 0.01, 2),
+                    near_touch_price(price, OrderSide.SELL, spread),
                     aggression=0.9,
                 )
                 if order is None:
@@ -133,6 +145,11 @@ class MeanReversionAgent(BaseAgent):
                 orders.append(order)
 
         return orders
+
+    def _stopped_out(self, price: float) -> bool:
+        if self.position == 0 or self._stop_price is None:
+            return False
+        return (price - self._stop_price) * (1 if self.position > 0 else -1) <= 0
 
     def reset(self) -> None:
         super().reset()
@@ -143,6 +160,8 @@ class MeanReversionAgent(BaseAgent):
         if not self.active_orders:
             return []
         price = self._mid(market_state)
+        if self._stopped_out(price) or market_state.get("session_phase") in ("CLOSE", "SQUAREOFF"):
+            return self.cancel_all_active_orders()  # the resting exit must not double the market one
         target_bid = round(price + 0.01, 2)
         target_ask = round(price - 0.01, 2)
         if self.risk_profile.should_reprice(

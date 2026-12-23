@@ -44,7 +44,8 @@ def _health_to_warning(health_score: float) -> str:
 class LiquidityShockPredictor:
     """Forecast with a loaded model, otherwise report current liquidity stress."""
 
-    def __init__(self, model_path: Optional[str] = None) -> None:
+    def __init__(self, model_path: Optional[str] = None, warmup_observations: int = 0) -> None:
+        self.warmup_observations = warmup_observations
         self.feature_extractor = FeatureExtractor()
         self.model: Optional[Any] = None
         self.model_metadata: Dict[str, Any] = {}
@@ -74,6 +75,7 @@ class LiquidityShockPredictor:
             maxlen=BASELINE_WINDOW
         )
         self._tracker = LiquidityFeatureTracker()
+        self._observed = 0
 
     def predict(self, market_state: Dict) -> Dict:
         """
@@ -98,6 +100,9 @@ class LiquidityShockPredictor:
                 method = "trained_model"
                 market = None
             stress_score = self._score(X)
+            self._observed += 1
+            if self._observed <= self.warmup_observations:
+                stress_score, method = 0.0, "calibrating"
             result = {
                 "probability": round(stress_score, 4),
                 "method": method,

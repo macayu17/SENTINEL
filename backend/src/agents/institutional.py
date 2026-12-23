@@ -2,14 +2,16 @@
 
 from typing import List, Dict
 from .base_agent import BaseAgent
-from .risk import AgentRiskProfile, near_touch_price
+from .risk import AgentRiskProfile, near_touch_price, round_lot
 from ..market.order import Order, OrderSide, OrderType
 
 
 class InstitutionalAgent(BaseAgent):
     """
-    Works a large parent order over an execution window against a TWAP schedule,
-    escalating from passive iceberg slices to marketable ones when fills lag.
+    Works a large parent order over an execution window against a TWAP schedule.
+    Keeps a passive iceberg child at the touch while on or behind schedule, and
+    crosses the spread at most once per slice when fills lag. Slice times are
+    randomised so the order leaves no fixed rhythm for others to trade against.
     """
 
     def __init__(
@@ -31,6 +33,7 @@ class InstitutionalAgent(BaseAgent):
         self.executed_quantity: int = 0
         self.side: OrderSide = self.rng.choice([OrderSide.BUY, OrderSide.SELL])
         self._last_slice_time: float = 0.0
+        self._slice_gap: float = slice_interval  # seconds until the next slice is due
         self._start_time: float = 0.0
         self._started: bool = False
         self._scheduled_start_time: float = self._next_start_time()
@@ -52,8 +55,12 @@ class InstitutionalAgent(BaseAgent):
         if self.active_orders and self._has_fresh_active_order(market_state):
             return orders
 
-        # Already done
+        # Desk done with this parent: the next client order comes in later, the other way round.
         if self.executed_quantity >= self.target_quantity:
+            self.side = OrderSide.SELL if self.side == OrderSide.BUY else OrderSide.BUY
+            self.executed_quantity = 0
+            self._started = False
+            self._scheduled_start_time = current_time + self.rng.uniform(300.0, 1800.0)
             return orders
 
         # Start execution at a random point in the session
@@ -66,8 +73,7 @@ class InstitutionalAgent(BaseAgent):
 
         # Schedule-tracking TWAP: compare fills with a straight-line schedule and pick
         # the urgency from the gap — behind crosses, on-track rests, ahead waits.
-        if current_time - self._last_slice_time < self.slice_interval:
-            return orders
+        slice_due = current_time - self._last_slice_time >= self._slice_gap
         remaining = self.target_quantity - self.executed_quantity
         elapsed = max(0.0, current_time - self._start_time)
         scheduled = self.target_quantity * min(1.0, elapsed / max(1.0, self.execution_window))
@@ -76,7 +82,9 @@ class InstitutionalAgent(BaseAgent):
         twap_size = remaining // remaining_slices + 1
         if behind < -twap_size:
             return orders  # ahead of schedule: let the book come to us
-        urgent = behind > 2 * twap_size and spread <= 0.05
+        if not slice_due and behind <= 0:
+            return orders
+        urgent = slice_due and behind > 2 * twap_size and spread <= 0.05
         order_type = OrderType.MARKET if urgent else OrderType.LIMIT
         order = self._entry_order(
             market_state,
@@ -88,9 +96,11 @@ class InstitutionalAgent(BaseAgent):
         if order is not None:
             # Work resting slices as icebergs so the parent size is not advertised.
             if not urgent and order.quantity > 1:
-                order.display_quantity = max(1, order.quantity // 4)
+                order.display_quantity = round_lot(max(1, order.quantity // 4), order.quantity)
             orders.append(order)
-            self._last_slice_time = current_time
+            if slice_due:
+                self._last_slice_time = current_time
+                self._slice_gap = self.slice_interval * self.rng.uniform(0.6, 1.4)
 
         return orders
 
@@ -118,6 +128,7 @@ class InstitutionalAgent(BaseAgent):
         self.executed_quantity = 0
         self.side = self.rng.choice([OrderSide.BUY, OrderSide.SELL])
         self._last_slice_time = 0.0
+        self._slice_gap = self.slice_interval
         self._start_time = 0.0
         self._started = False
         self._scheduled_start_time = self._next_start_time()

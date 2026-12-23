@@ -93,10 +93,11 @@ def test_simulator_reset_rewinds_seeded_oracle():
         oracle_config=OracleConfig(enabled=True, r_bar=100.0, sigma_s=0.2),
         seed=23,
     )
+    start = simulator.oracle.current_value
     first = simulator.oracle.advance()
     simulator.reset(seed=23)
 
-    assert simulator.oracle.current_value == 100.0
+    assert simulator.oracle.current_value == start
     assert simulator.oracle.advance() == first
 
 

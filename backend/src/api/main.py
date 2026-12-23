@@ -26,7 +26,7 @@ from ..report_pdf import build_simulation_pdf
 logger = get_logger("api")
 
 simulator: Optional[MarketSimulator] = None
-liquidity_predictor = LiquidityShockPredictor()
+liquidity_predictor = LiquidityShockPredictor(warmup_observations=60)
 large_order_detector = LargeOrderDetector()
 manager = ConnectionManager()
 
@@ -355,7 +355,7 @@ def _build_market_update(
         "large_order_detection": large_order_detection,
         "agent_metrics": agent_metrics,
         "step": state["step"],
-        "volatility": state["volatility"],
+        "volatility": active_simulator.realized_volatility(),
         "speed": active_simulator.speed_multiplier,
         "session_phase": state["session_phase"],
         "activity_multiplier": state["activity_multiplier"],

@@ -9,6 +9,7 @@ from typing import Callable, Mapping
 from ..market.order import Order, OrderSide, OrderType
 
 TICK = 0.01
+NORMAL_VOLATILITY = 0.03  # top of the everyday range of the simulator's volatility gauge (median 0.02)
 
 
 @dataclass(frozen=True)
@@ -57,11 +58,11 @@ class AgentRiskProfile:
 
         depth_cap = int(max(1.0, available_depth) * _clamp(self.participation_rate, 0.01, 1.0))
         inventory_factor = max(0.10, 1.0 - self.inventory_ratio(position))
-        vol = max(0.0, float(volatility or 0.0))
-        vol_factor = 1.0 if vol <= 0.001 else 1.0 / (1.0 + 20.0 * vol)
+        excess_vol = max(0.0, float(volatility or 0.0) - NORMAL_VOLATILITY)
+        vol_factor = 1.0 / (1.0 + 20.0 * excess_vol)
         raw_size = self.base_order_size * inventory_factor * vol_factor * _clamp(aggression, 0.05, 2.0)
         bounded = min(capacity, depth_cap, int(max(self.min_order_size, raw_size)))
-        return max(0, bounded)
+        return round_lot(max(0, bounded), min(capacity, depth_cap))
 
     def should_reprice(
         self,
@@ -80,6 +81,14 @@ class AgentRiskProfile:
             if math.isfinite(order.price) and abs(order.price - target) > stale_distance:
                 return True
         return False
+
+
+def round_lot(quantity: int, limit: int) -> int:
+    """Snap to the nearest 100-share lot within `limit`, as most real orders are. Odd lots stay odd."""
+    if quantity < 100:
+        return quantity
+    lots = round(quantity / 100) * 100
+    return lots if lots <= limit else lots - 100
 
 
 def _clamp(value: float, low: float, high: float) -> float:

@@ -2,7 +2,7 @@
 
 from typing import List, Dict
 from collections import deque
-from .base_agent import BaseAgent
+from .base_agent import BaseAgent, TAKER_FEE_PER_SHARE
 from .risk import AgentRiskProfile
 from ..market.order import Order, OrderSide, OrderType
 
@@ -12,6 +12,7 @@ class MomentumAgent(BaseAgent):
     Tracks an N-bar high/low price channel.
     Enters on a breakout above the channel high (below the low) only when the
     last 10s of aggressor flow agrees: a breakout nobody is buying is a fakeout.
+    Ignores channels narrower than `min_range_costs` round trips, which are noise.
     Exits on a trailing stop or when the breakout fails back through mid-channel.
     """
 
@@ -23,12 +24,14 @@ class MomentumAgent(BaseAgent):
         position_limit: int = 3000,
         trailing_stop_pct: float = 0.015,
         order_size: int = 200,
+        min_range_costs: float = 3.0,
     ) -> None:
         super().__init__(agent_id, "Momentum", initial_capital)
         self.channel_length = channel_length
         self.position_limit = position_limit
         self.trailing_stop_pct = trailing_stop_pct
         self.order_size = order_size
+        self.min_range_costs = min_range_costs
         self._price_history: deque = deque(maxlen=channel_length + 1)  # channel + current
         self._peak_price: float = 0.0  # tracks high-water mark for trailing stop
         self._trough_price: float = float("inf")  # tracks low-water mark for short trailing stop
@@ -75,6 +78,9 @@ class MomentumAgent(BaseAgent):
                     orders.append(order)
             return orders
 
+        round_trip = float(market_state.get("spread") or 0.02) + 2 * TAKER_FEE_PER_SHARE
+        if channel_high - channel_low < self.min_range_costs * round_trip:
+            return orders
         flow = float(market_state.get("recent_signed_volume") or 0.0)
         if (price > channel_high and flow > 0) or (price < channel_low and flow < 0):
             side = OrderSide.BUY if price > channel_high else OrderSide.SELL

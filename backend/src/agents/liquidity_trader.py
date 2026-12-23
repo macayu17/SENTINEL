@@ -2,7 +2,7 @@
 
 from typing import List, Dict
 from .base_agent import BaseAgent
-from .risk import AgentRiskProfile, displayed_depth_for_side, near_touch_price
+from .risk import AgentRiskProfile, displayed_depth_for_side, near_touch_price, round_lot
 from ..market.order import Order, OrderSide, OrderType
 
 
@@ -75,6 +75,7 @@ class LiquidityTraderAgent(BaseAgent):
             self.rng.randint(self.min_child_qty, self.max_child_qty),
             depth_limited_qty,
         )
+        child_qty = round_lot(child_qty, min(self._remaining_parent_qty, depth_limited_qty))
         if child_qty <= 0:
             return orders
 

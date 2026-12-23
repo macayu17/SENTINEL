@@ -54,3 +54,18 @@ def test_shipped_model_loads_with_the_declared_requirements():
     predictor = LiquidityShockPredictor()
 
     assert predictor.predict(_state())["method"] == "lobster_nasdaq_model"
+
+
+def test_predictor_stays_quiet_until_it_has_the_history_it_was_trained_with():
+    predictor = LiquidityShockPredictor(warmup_observations=60)
+    crash = {**_state(), "spread": 0.40, "bid_depth": 50, "ask_depth": 50, "total_depth": 100}
+
+    early = [predictor.predict(crash if i == 30 else _state()) for i in range(60)]
+    ready = predictor.predict(_state())
+
+    assert {r["method"] for r in early} == {"calibrating"}
+    assert {r["warning_level"] for r in early} == {"safe"}
+    assert ready["method"] == "lobster_nasdaq_model"
+
+    predictor.reset()
+    assert predictor.predict(_state())["method"] == "calibrating"  # every run learns its own normal

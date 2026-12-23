@@ -1,8 +1,9 @@
 """Market Maker agent — provides liquidity via bid/ask quotes with inventory skew."""
 
+import math
 from typing import List, Dict
 from .base_agent import BaseAgent
-from .risk import TICK, AgentRiskProfile, passive_depth_for_side
+from .risk import NORMAL_VOLATILITY, TICK, AgentRiskProfile, passive_depth_for_side
 from ..market.order import Order, OrderSide, OrderType
 
 
@@ -26,6 +27,7 @@ class MarketMakerAgent(BaseAgent):
         rung_ticks: int = 2,
     ) -> None:
         super().__init__(agent_id, "MarketMaker", initial_capital)
+        self.wakeup_interval = 0.25  # quotes must move before they are picked off
         self.base_spread = base_spread
         self.quote_size = quote_size
         self.max_inventory = max_inventory
@@ -38,7 +40,7 @@ class MarketMakerAgent(BaseAgent):
             min_order_size=max(1, quote_size // 10),
             participation_rate=0.08,
             max_active_orders=2 * quote_levels,
-            stale_ticks=2,
+            stale_ticks=1,
         )
 
     def decide_action(self, market_state: Dict) -> List[Order]:
@@ -123,7 +125,7 @@ class MarketMakerAgent(BaseAgent):
         depth = max(1.0, float(market_state.get("total_depth") or 0.0))
         toxicity = max(-1.0, min(1.0, float(market_state.get("recent_signed_volume") or 0.0) / depth))
 
-        vol_multiplier = 1.0 + min(4.0, volatility * 40.0)
+        vol_multiplier = 1.0 + min(4.0, max(0.0, volatility - NORMAL_VOLATILITY) * 40.0)
         imbalance_multiplier = 1.0 + min(0.5, abs(imbalance) * 0.5)
         competitive_half_spread = min(
             (self.base_spread * mid) / 2,
@@ -133,12 +135,13 @@ class MarketMakerAgent(BaseAgent):
             0.01,
             competitive_half_spread * vol_multiplier * imbalance_multiplier * (1.0 + 0.5 * abs(toxicity)),
         )
-        inventory_skew = (self.position / self.max_inventory) * half_spread * 2 if self.max_inventory else 0.0
-        # Avellaneda-Stoikov reservation price, centred on the microprice rather than the mid.
-        reservation = self._microprice(market_state) + toxicity * half_spread - inventory_skew
+        inventory_skew = (self.position / self.max_inventory) * half_spread * 6 if self.max_inventory else 0.0
+        # Avellaneda-Stoikov reservation price, centred on fair value rather than the mid.
+        reservation = self._fair_value(market_state) + toxicity * half_spread - inventory_skew
 
-        bid_price = round(reservation - half_spread, 2)
-        ask_price = round(reservation + half_spread, 2)
+        # Round away from fair value, never towards it: half a tick is most of the edge.
+        bid_price = round(math.floor((reservation - half_spread) / TICK + 1e-6) * TICK, 2)
+        ask_price = round(math.ceil((reservation + half_spread) / TICK - 1e-6) * TICK, 2)
         return mid, bid_price, ask_price
 
     def reset(self) -> None:

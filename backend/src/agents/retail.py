@@ -1,4 +1,4 @@
-"""Retail agent — trades on moving average crossover with stop-loss/take-profit."""
+"""Retail agent — an occasional small trader with its own chart, patience and biases."""
 
 from typing import List, Dict
 from collections import deque
@@ -9,8 +9,13 @@ from ..market.order import Order, OrderSide, OrderType
 
 class RetailAgent(BaseAgent):
     """
-    Uses 20/50 moving average crossover for entry signals.
-    Manages risk with stop-loss and take-profit thresholds.
+    Trades now and then, more often right after the price has visibly moved, and
+    usually in the direction of its own moving-average trend. Every trader draws
+    its own chart speed, so the crowd does not act in unison.
+
+    Gets out at the stop, at the take-profit, or when it loses interest. It sells
+    winners about 1.5 times as readily as losers: the disposition effect, at the
+    ratio Odean (1998) measured in real brokerage accounts.
     """
 
     def __init__(
@@ -20,14 +25,20 @@ class RetailAgent(BaseAgent):
         stop_loss: float = 0.02,
         take_profit: float = 0.05,
         order_size: int = 50,
+        seconds_between_trades: float = 600.0,
+        patience_seconds: float = 900.0,
     ) -> None:
         super().__init__(agent_id, "Retail", initial_capital)
         self.wakeup_interval = 2.0
         self.stop_loss = stop_loss
         self.take_profit = take_profit
         self.order_size = order_size
-        self._price_history: deque = deque(maxlen=60)
+        self.seconds_between_trades = seconds_between_trades
+        self.patience_seconds = patience_seconds
+        self._price_history: deque = deque(maxlen=120)
         self._stop_armed: bool = False
+        self._leaving: bool = False  # decided to close; keep selling until flat
+        self._pick_chart()
         self.risk_profile = AgentRiskProfile(
             max_inventory=max(500, order_size * 10),
             base_order_size=order_size,
@@ -60,62 +71,47 @@ class RetailAgent(BaseAgent):
                 )
             )
         if self.position == 0:
-            self._stop_armed = False
+            self._stop_armed = self._leaving = False
+            return orders + self._maybe_enter(market_state, price)
 
-        if len(self._price_history) < 51:  # the previous-bar MA50 needs 51 samples
-            return orders
-
-        prices = list(self._price_history)
-        ma20 = sum(prices[-20:]) / 20
-        ma50 = sum(prices[-50:]) / 50
-
-        # Take-profit is discretionary, so it stays a wakeup-time decision.
-        if self.position != 0 and self.avg_entry_price > 0:
-            pnl_pct = (price - self.avg_entry_price) / self.avg_entry_price
-            if self.position < 0:
-                pnl_pct = -pnl_pct
-
-            if pnl_pct >= self.take_profit:
-                # Close position
-                order = self._exit_order(market_state, price, aggression=1.2)
-                if order is not None:
-                    orders.append(order)
-                return orders
-
-        # MA crossover signals (only if no position)
-        if self.position == 0:
-            prev_ma20 = sum(prices[-21:-1]) / 20
-            prev_ma50 = sum(prices[-51:-1]) / 50
-
-            # Bullish crossover
-            if prev_ma20 <= prev_ma50 and ma20 > ma50:
-                order = self._entry_order(
-                    market_state,
-                    OrderSide.BUY,
-                    OrderType.MARKET,
-                    price,
-                    aggression=0.7,
-                )
-                if order is None:
-                    return orders
+        if self._leaving or self._wants_out(price):
+            self._leaving = True
+            order = self._exit_order(market_state, price, aggression=1.2)
+            if order is not None:
                 orders.append(order)
-
-            # Bearish crossover
-            elif prev_ma20 >= prev_ma50 and ma20 < ma50:
-                order = self._entry_order(
-                    market_state,
-                    OrderSide.SELL,
-                    OrderType.MARKET,
-                    price,
-                    aggression=0.7,
-                )
-                if order is None:
-                    return orders
-                orders.append(order)
-
         return orders
+
+    def _pick_chart(self) -> None:
+        self._fast = self.rng.randint(8, 25)
+        self._slow = self._fast * self.rng.randint(2, 4)
+
+    def _wants_out(self, price: float) -> bool:
+        gain = (price - self.avg_entry_price) / self.avg_entry_price * (1 if self.position > 0 else -1)
+        if gain >= self.take_profit:
+            return True
+        eagerness = 1.2 if gain > 0 else 0.8
+        return self.rng.random() < eagerness * self.wakeup_interval / self.patience_seconds
+
+    def _maybe_enter(self, market_state: Dict, price: float) -> List[Order]:
+        attention = 1.0 + min(4.0, abs(float(market_state.get("recent_price_change") or 0.0)) / 0.0003)
+        if self.rng.random() >= attention * self.wakeup_interval / self.seconds_between_trades:
+            return []
+        prices = list(self._price_history)
+        fast, slow = prices[-self._fast:], prices[-self._slow:]
+        trend = sum(fast) / len(fast) - sum(slow) / len(slow)
+        follows_chart = trend != 0 and self.rng.random() < 0.7
+        buy = trend > 0 if follows_chart else self.rng.random() < 0.5
+        order = self._entry_order(
+            market_state,
+            OrderSide.BUY if buy else OrderSide.SELL,
+            OrderType.MARKET,
+            price,
+            aggression=self.rng.uniform(0.2, 2.0),
+        )
+        return [order] if order is not None else []
 
     def reset(self) -> None:
         super().reset()
         self._price_history.clear()
-        self._stop_armed = False
+        self._stop_armed = self._leaving = False
+        self._pick_chart()

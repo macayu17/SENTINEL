@@ -1,7 +1,8 @@
 """HFT agent — sub-second microstructure scalper that stays close to flat."""
 
+import math
 from typing import List, Dict, Optional
-from .base_agent import BaseAgent
+from .base_agent import BaseAgent, TAKER_FEE_PER_SHARE
 from .risk import TICK, AgentRiskProfile
 from ..market.order import Order, OrderSide, OrderType
 
@@ -13,8 +14,9 @@ class HFTAgent(BaseAgent):
     is predictable, so the agent quotes only the favoured side (improving a
     wide spread by a tick, joining a tight one) and earns the maker rebate.
 
-    It never crosses to enter: in this market the move after a queue clears is
-    usually one tick, which a taker fee and half-spread eat. Positions are held
+    It crosses to enter only to pick off a quote the public reference has already
+    left behind by more than the fee plus a tick. A queue about to clear is not
+    enough: that move is usually one tick, which costs eat. Positions are held
     for seconds with a passive exit at the far touch; it crosses only to cut a
     loss (tick stop), a clearly reversed signal, or a stale position.
     """
@@ -39,7 +41,7 @@ class HFTAgent(BaseAgent):
         self._entry_time: Optional[float] = None
         self.risk_profile = AgentRiskProfile(
             max_inventory=position_limit,
-            base_order_size=120,
+            base_order_size=200,
             min_order_size=10,
             participation_rate=0.04,
             max_active_orders=2,
@@ -47,19 +49,37 @@ class HFTAgent(BaseAgent):
         )
 
     def _signal(self, market_state: Dict) -> float:
-        """Microprice offset from mid in half-spreads: +1 means it sits on the ask."""
+        """Fair-value offset from mid in half-spreads: +1 means it sits on the ask."""
         half = max(TICK / 2, float(market_state.get("spread") or TICK) / 2)
-        return (self._microprice(market_state) - self._mid(market_state)) / half
+        return (self._fair_value(market_state) - self._mid(market_state)) / half
 
-    @staticmethod
-    def _passive_price(market_state: Dict, side: OrderSide) -> float:
-        """Join a one-tick touch, or improve a wider one by a tick (never crossing)."""
+    def _stale_quote_order(self, market_state: Dict) -> Optional[Order]:
+        """Latency arbitrage: take a touch price the public reference has moved through."""
+        reference = market_state.get("reference_price")
+        best_bid, best_ask = market_state.get("best_bid"), market_state.get("best_ask")
+        if reference is None or best_bid is None or best_ask is None:
+            return None
+        cost = TAKER_FEE_PER_SHARE + TICK
+        if reference - best_ask > cost:
+            side, limit = OrderSide.BUY, math.floor((reference - cost) / TICK) * TICK
+        elif best_bid - reference > cost:
+            side, limit = OrderSide.SELL, math.ceil((reference + cost) / TICK) * TICK
+        else:
+            return None
+        return self._entry_order(market_state, side, OrderType.IOC, round(limit, 2), aggression=2.0)
+
+    @classmethod
+    def _passive_price(cls, market_state: Dict, side: OrderSide) -> float:
+        """Join a one-tick touch, or improve a wider one by a tick; never quote through fair value."""
         best_bid, best_ask = market_state.get("best_bid"), market_state.get("best_ask")
         mid = BaseAgent._mid(market_state)
         if best_bid is None or best_ask is None:
             best_bid, best_ask = mid - TICK, mid + TICK
         improve = TICK if best_ask - best_bid > TICK + 1e-9 else 0.0
-        return round(best_bid + improve if side == OrderSide.BUY else best_ask - improve, 2)
+        fair = cls._fair_value(market_state) / TICK
+        if side == OrderSide.BUY:
+            return round(min(best_bid + improve, math.floor(fair + 1e-6) * TICK), 2)
+        return round(max(best_ask - improve, math.ceil(fair - 1e-6) * TICK), 2)
 
     def _must_exit(self, market_state: Dict, signal: float) -> bool:
         if self.position == 0:
@@ -98,6 +118,9 @@ class HFTAgent(BaseAgent):
             )]
 
         self._entry_time = None
+        stale_quote = self._stale_quote_order(market_state)
+        if stale_quote is not None:
+            return [stale_quote]
         if self.active_orders or abs(signal) < self.signal_threshold:
             return []
         side = OrderSide.BUY if signal > 0 else OrderSide.SELL
@@ -123,7 +146,12 @@ class HFTAgent(BaseAgent):
             target_bid=self._passive_price(market_state, OrderSide.BUY),
             target_ask=self._passive_price(market_state, OrderSide.SELL),
         )
-        return self.cancel_all_active_orders() if stale or not backed else []
+        fair = self._fair_value(market_state)
+        exposed = any(  # fair value has moved through the quote: whoever hits it now is right
+            order.price > fair + TICK / 2 if order.side == OrderSide.BUY else order.price < fair - TICK / 2
+            for order in self.active_orders.values()
+        )
+        return self.cancel_all_active_orders() if stale or exposed or not backed else []
 
     def reset(self) -> None:
         super().reset()

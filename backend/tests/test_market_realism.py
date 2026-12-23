@@ -11,7 +11,7 @@ from backend.src.agents.base_agent import BaseAgent
 from backend.src.agents.noise import NoiseAgent
 from backend.src.market.latency_model import LatencyConfig, LatencyMode
 from backend.src.market.order import Order, OrderSide, OrderStatus, OrderType
-from backend.src.market.oracle import OracleConfig
+from backend.src.market.oracle import MeanRevertingOracle, OracleConfig
 from backend.src.market.order_book import OrderBook
 from backend.src.market.simulator import MarketSimulator
 
@@ -368,3 +368,83 @@ def test_repeated_depth_reads_reuse_aggregation_until_book_changes(monkeypatch):
     book.add_order(_order("ask", OrderSide.SELL, price=100.01))
     book.get_depth(levels=10)
     assert calls == 4
+
+
+class ReferenceRecordingAgent(BaseAgent):
+    """Records the public reference price in every snapshot it is shown."""
+
+    def __init__(self):
+        super().__init__("ref", "HFT")
+        self.seen = []
+
+    def decide_action(self, market_state):
+        self.seen.append(market_state["reference_price"])
+        return []
+
+
+def test_agents_see_public_news_before_the_venue_arbitrages_it():
+    agent = ReferenceRecordingAgent()
+    sim = MarketSimulator([agent], seed=5)
+    sim.running = True
+    sim.step()
+    sim.oracle.announce(0.01)
+    before = sim.order_book.mid_price
+
+    sim.step()
+
+    assert agent.seen[-1] == pytest.approx(sim.oracle.config.r_bar * 1.01, abs=0.2)
+    assert before == pytest.approx(100.0, abs=0.2)  # the book had not moved when the agent was told
+    assert sim.order_book.mid_price > before + 0.5  # and the venue still closes the gap afterwards
+
+
+def test_public_value_is_already_moving_at_the_open():
+    oracle = MeanRevertingOracle(OracleConfig())
+    oracle.reset(seed=4)
+    assert oracle.public_value == oracle.config.r_bar  # the session still opens at the opening price
+
+    seen = {oracle.public_value for _ in range(5) if oracle.advance()}
+
+    assert len(seen) == 5
+
+
+def test_fundamental_volatility_comes_in_calm_and_busy_spells():
+    oracle = MeanRevertingOracle(OracleConfig(kappa=0.0, sigma_s=0.01, jump_rate=0.0))
+    oracle.reset(seed=4)
+    values = [oracle.advance() for _ in range(20_000)]
+    moves = [abs(b - a) for a, b in zip(values, values[1:])]
+    blocks = [sum(moves[i:i + 60]) for i in range(0, len(moves) - 60, 60)]
+    mean = sum(blocks) / len(blocks)
+    lag1 = sum((a - mean) * (b - mean) for a, b in zip(blocks, blocks[1:])) / sum((a - mean) ** 2 for a in blocks)
+
+    assert lag1 > 0.3
+    assert (sum(m * m for m in moves) / len(moves)) ** 0.5 == pytest.approx(0.01, rel=0.25)  # same overall level
+
+
+def _simulator_with_prices(prices, **kwargs):
+    simulator = MarketSimulator([], seed=1, **kwargs)
+    simulator._samples = [{**simulator._sample(simulator.get_market_state()), "price": p} for p in prices]
+    return simulator
+
+
+def test_displayed_volatility_is_on_the_scale_of_quoted_stock_volatility():
+    # A move of 1/sqrt(seconds in a trading year) x 20% every second is 20% a year.
+    move = 0.20 / (252 * 390 * 60) ** 0.5
+    prices = [100.0 * (1 + move * (i % 2)) for i in range(400)]
+
+    simulator = _simulator_with_prices(prices)
+
+    assert simulator.realized_volatility() == pytest.approx(0.20, rel=0.01)
+    assert simulator.get_microstructure_metrics()["volatility_mean"] == pytest.approx(0.20, rel=0.01)
+
+
+def test_displayed_volatility_reads_replayed_prices_as_one_minute_bars():
+    move = 0.20 / (252 * 390) ** 0.5
+    prices = [100.0 * (1 + move * (i % 2)) for i in range(400)]
+
+    simulator = _simulator_with_prices(prices, historical_prices=prices)
+
+    assert simulator.realized_volatility() == pytest.approx(0.20, rel=0.01)
+
+
+def test_displayed_volatility_waits_for_half_a_minute_of_prices():
+    assert _simulator_with_prices([100.0, 101.0] * 10).realized_volatility() == 0.0

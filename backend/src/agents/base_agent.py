@@ -12,6 +12,7 @@ from .risk import AgentRiskProfile, displayed_depth_for_side, risk_limited_exit_
 TAKER_FEE_PER_SHARE = 0.003
 MAKER_REBATE_PER_SHARE = 0.002
 MAX_TAKER_FEE_NOTIONAL_PCT = 0.01
+REFERENCE_WEIGHT = 0.8  # how far professionals trust the public reference over this book's own queues
 
 
 class BaseAgent(ABC):
@@ -76,6 +77,15 @@ class BaseAgent(ABC):
         if total <= 0:
             return cls._mid(market_state)
         return (bid["price"] * ask["size"] + ask["price"] * bid["size"]) / total
+
+    @classmethod
+    def _fair_value(cls, market_state: Dict) -> float:
+        """Microprice blended with the public reference (index futures, other venues) if there is one."""
+        reference = market_state.get("reference_price")
+        micro = cls._microprice(market_state)
+        if reference is None:
+            return micro
+        return REFERENCE_WEIGHT * float(reference) + (1 - REFERENCE_WEIGHT) * micro
 
     def _close_out(self, market_state: Dict) -> Optional[List[Order]]:
         """Speculative books open nothing once the close starts and work their risk down.

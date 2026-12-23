@@ -1,3 +1,6 @@
+import math
+from dataclasses import replace
+
 from backend.src.agents.hft_agent import HFTAgent
 from backend.src.agents.informed import InformedAgent
 from backend.src.agents.institutional import InstitutionalAgent
@@ -7,6 +10,7 @@ from backend.src.agents.mean_reversion import MeanReversionAgent
 from backend.src.agents.momentum import MomentumAgent
 from backend.src.agents.noise import NoiseAgent
 from backend.src.agents.retail import RetailAgent
+from backend.src.agents.risk import NORMAL_VOLATILITY, AgentRiskProfile
 from backend.src.agents.sentiment import SentimentAgent
 from backend.src.agents.spoofing import SpoofingAgent
 from backend.src.market.order import Order, OrderSide, OrderType
@@ -362,3 +366,159 @@ def test_sentiment_agent_cancels_stale_limit_order():
     agent.active_orders = {resting.order_id: resting}
 
     assert agent.cancel_for_state(_state(mid_price=101.0, current_price=101.0)) == [resting.order_id]
+
+
+def test_market_maker_quotes_the_touch_at_everyday_volatility():
+    agent = MarketMakerAgent("MM_NORMAL", quote_size=200)
+
+    orders = agent.decide_action(_state(volatility=NORMAL_VOLATILITY))
+
+    assert max(o.price for o in orders if o.side == OrderSide.BUY) == 99.99
+    assert min(o.price for o in orders if o.side == OrderSide.SELL) == 100.01
+
+
+def test_market_maker_moves_its_quotes_when_the_public_reference_moves():
+    agent = MarketMakerAgent("MM_REF", quote_size=200)
+
+    orders = agent.decide_action(_state(reference_price=100.10))
+
+    assert min(o.price for o in orders if o.side == OrderSide.SELL) > 100.05  # no stale offer to pick off
+
+
+def test_market_maker_keeps_at_least_a_tick_of_edge_on_both_sides():
+    orders = MarketMakerAgent("MM_EDGE").decide_action(_state(reference_price=100.005))  # fair value 100.004
+
+    assert min(o.price for o in orders if o.side == OrderSide.SELL) - 100.004 >= 0.01
+    assert 100.004 - max(o.price for o in orders if o.side == OrderSide.BUY) >= 0.01
+
+
+def test_hft_takes_a_stale_quote_only_when_the_gap_beats_its_costs():
+    stale, fair = HFTAgent("HFT_SNIPE"), HFTAgent("HFT_FAIR")
+
+    taken = stale.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.06))
+    waits = fair.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.02))
+
+    assert [(o.side, o.order_type) for o in taken] == [(OrderSide.BUY, OrderType.IOC)]
+    assert 100.01 <= taken[0].price < 100.06
+    assert all(o.order_type == OrderType.POST_ONLY for o in waits)
+
+
+def test_hft_pulls_a_quote_once_fair_value_moves_through_it():
+    agent = HFTAgent("HFT_PULL")
+    agent.position, agent.avg_entry_price = 100, 100.0
+    offer = agent.decide_action(_book(99.99, 500, 100.01, 500, reference_price=100.0))[0]
+    agent.active_orders = {offer.order_id: offer}
+
+    news = _book(99.99, 500, 100.01, 500, reference_price=100.03)
+
+    assert agent.cancel_for_state(news) == [offer.order_id]
+    assert agent.decide_action(news)[0].price >= 100.02  # re-offered above fair value
+
+
+def test_institutional_desk_moves_on_to_another_order_when_one_is_done():
+    agent = InstitutionalAgent("INST_NEXT", target_quantity=1_000, start_after_seconds=0.0)
+    agent.side, agent.executed_quantity = OrderSide.BUY, 1_000
+
+    assert agent.decide_action(_state(current_time=100.0)) == []
+    later = [o for t in range(400, 2_400, 20) for o in agent.decide_action(_state(current_time=float(t)))]
+
+    assert later and all(o.side == OrderSide.SELL for o in later)
+
+
+def test_order_sizes_of_a_lot_or_more_are_round_lots():
+    profile = AgentRiskProfile(max_inventory=5_000, base_order_size=268, min_order_size=10, participation_rate=0.5)
+    size = dict(side=OrderSide.BUY, position=0, available_depth=5_000, volatility=0.0)
+
+    assert profile.target_size(**size) == 300
+    assert replace(profile, base_order_size=37).target_size(**size) == 37  # odd lots stay odd
+    assert replace(profile, max_inventory=268).target_size(**size) == 200  # never rounds past a limit
+
+
+def _retail_exit_rate(entry_price):
+    """Share of a retail crowd that has closed a 100-share long within ten minutes at a price of 100."""
+    closed = 0
+    for seed in range(300):
+        agent = RetailAgent(f"RET_{seed}")
+        agent.set_random_seed(seed)
+        agent.reset()
+        agent.position, agent.avg_entry_price = 100, entry_price
+        orders = [o for t in range(0, 600, 2) for o in agent.decide_action(_state(current_time=float(t)))]
+        closed += any(o.side == OrderSide.SELL and o.order_type == OrderType.MARKET for o in orders)
+    return closed / 300
+
+
+def test_retail_sells_winners_sooner_than_losers():
+    winners, losers = _retail_exit_rate(99.8), _retail_exit_rate(100.2)
+
+    assert winners > 1.15 * losers > 0  # the disposition effect
+
+
+def test_retail_traders_do_not_all_trade_at_the_same_moment():
+    first_trades = set()
+    for seed in range(12):
+        agent = RetailAgent(f"RET_{seed}")
+        agent.set_random_seed(seed)
+        agent.reset()
+        for t in range(0, 7200, 2):
+            price = 100 + 0.2 * math.sin(t / 300)
+            if agent.decide_action(_state(current_time=float(t), mid_price=price, current_price=price)):
+                first_trades.add(t)
+                break
+
+    assert len(first_trades) >= 8
+
+
+def _feed(agent, prices, **overrides):
+    return [agent.decide_action(_state(mid_price=p, current_price=p, **overrides)) for p in prices][-1]
+
+
+def test_mean_reversion_skips_moves_too_small_to_pay_the_costs():
+    assert _feed(MeanReversionAgent("MR_SMALL"), [100.0] * 60 + [99.99, 99.98]) == []
+    assert _feed(MeanReversionAgent("MR_BIG"), [100.0] * 60 + [99.95, 99.90])[0].side == OrderSide.BUY
+
+
+def test_mean_reversion_does_not_fade_a_move_that_public_news_explains():
+    drop = [100.0] * 60 + [99.95, 99.90]
+
+    assert _feed(MeanReversionAgent("MR_NEWS"), drop, reference_price=99.85) == []
+    entry = _feed(MeanReversionAgent("MR_NOISE"), drop, reference_price=100.0)[0]
+    assert (entry.side, entry.price) == (OrderSide.BUY, 99.89)  # rests at the bid
+
+
+def test_mean_reversion_takes_profit_with_a_resting_order():
+    agent = MeanReversionAgent("MR_EXIT")
+    agent.position, agent.avg_entry_price = 100, 99.90
+
+    order = _feed(agent, [99.95] * 60 + [100.0])[0]
+
+    assert (order.side, order.order_type) == (OrderSide.SELL, OrderType.POST_ONLY)
+
+
+def test_momentum_ignores_breakouts_from_a_range_narrower_than_its_costs():
+    narrow, wide = MomentumAgent("MOM_NARROW"), MomentumAgent("MOM_WIDE")
+
+    assert _feed(narrow, [100.0, 100.01] * 40 + [100.02], recent_signed_volume=500) == []
+    assert _feed(wide, [100.0, 100.10] * 40 + [100.12], recent_signed_volume=500)[0].side == OrderSide.BUY
+
+
+def test_institutional_reposts_a_passive_child_instead_of_waiting_for_the_next_slice():
+    agent = InstitutionalAgent("INST_WORK", target_quantity=10_000, execution_window=1_200,
+                               slice_interval=60, max_slice_size=500, start_after_seconds=0.0)
+    agent.side = OrderSide.BUY
+    first = agent.decide_action(_state(current_time=61.0))[0]
+    assert first.order_type == OrderType.LIMIT
+
+    again = agent.decide_action(_state(current_time=63.0, mid_price=100.03, current_price=100.03))  # child gone
+
+    assert [(o.side, o.order_type, o.price) for o in again] == [(OrderSide.BUY, OrderType.LIMIT, 100.02)]
+
+
+def test_noise_flow_arrives_in_same_side_runs():
+    agent = NoiseAgent("NOISE_RUNS", order_rate=1.0)
+    agent.set_random_seed(5)
+
+    sides = [o.side for _ in range(600) for o in agent.decide_action(_state())]
+    repeats = sum(a == b for a, b in zip(sides, sides[1:])) / (len(sides) - 1)
+
+    assert 0.6 < repeats < 0.9  # traders split orders, so signs persist
+    assert 0.35 < sides.count(OrderSide.BUY) / len(sides) < 0.65
