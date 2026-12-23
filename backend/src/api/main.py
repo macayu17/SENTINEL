@@ -115,17 +115,25 @@ def _record_step_warnings(
     liquidity_level = liquidity_prediction.get("warning_level") if liquidity_prediction else None
     if liquidity_level not in (None, "safe"):
         signature = (liquidity_level, scenario_name)
-        if _warning_states.get("liquidity_stress") != signature:
-            _record_warning_event({
+        score = liquidity_prediction.get("stress_score") or 0.0
+        raised, event = _warning_states.get("liquidity_stress", (None, {}))
+        if raised != signature:
+            event = {
                 "timestamp": timestamp,
                 "detector": "liquidity_stress",
                 "warning_level": liquidity_level,
                 "probability": liquidity_prediction.get("probability"),
                 "stress_score": liquidity_prediction.get("stress_score"),
                 "health_score": liquidity_prediction.get("health_score"),
+                "peak_score": score,
+                "peak_time": timestamp,
                 "scenario": scenario_name,
-            })
-            _warning_states["liquidity_stress"] = signature
+            }
+            _record_warning_event(event)
+            _warning_states["liquidity_stress"] = (signature, event)
+        event["until"] = timestamp  # the last second it stayed at this level
+        if score > event["peak_score"]:
+            event.update(peak_score=score, peak_time=timestamp)
     else:
         _warning_states.pop("liquidity_stress", None)
 
@@ -293,6 +301,7 @@ async def create_sandbox(request: SandboxCreateRequest):
         speed_multiplier=run_speed,
         scenario=scenario,
         informed_oracle_access=request.oracle_enabled,
+        preset=request.preset,
         seed=run_seed,
         historical_prices=replay_prices,
         historical_dataset_id=historical.dataset_id if historical else None,

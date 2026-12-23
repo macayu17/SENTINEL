@@ -1,4 +1,5 @@
 import asyncio
+import re
 import sys
 from pathlib import Path
 
@@ -317,7 +318,7 @@ def test_pdf_table_wraps_long_explanations():
     assert report_pdf._wrap_table_cell(long).__class__.__name__ == "Paragraph"
 
 
-def test_pdf_price_chart_draws_green_and_red_candle_bodies_with_wicks():
+def test_pdf_price_chart_draws_up_and_down_candle_bodies_with_wicks():
     drawing = report_pdf._price_chart([
         {"timestamp": 0, "price": 100.0},
         {"timestamp": 1, "price": 102.0},
@@ -331,3 +332,92 @@ def test_pdf_price_chart_draws_green_and_red_candle_bodies_with_wicks():
     fill_colors = {getattr(shape, "fillColor", None) for shape in shapes}
     assert report_pdf.CANDLE_UP in fill_colors
     assert report_pdf.CANDLE_DOWN in fill_colors
+
+
+def _chart_texts(drawing):
+    return [shape.text for shape in drawing.contents if shape.__class__.__name__ == "String"]
+
+
+def test_pdf_price_chart_keeps_one_wild_print_from_flattening_the_rest():
+    path = [{"timestamp": t, "price": 100.0 + 0.01 * (t % 7)} for t in range(300)]
+    path[62]["price"] = 109.5  # a sweep through an empty book
+
+    texts = _chart_texts(report_pdf._price_chart(path))
+
+    assert any("109.50" in text for text in texts)  # still reported
+    axis = [float(text) for text in texts if text.replace(".", "").isdigit()]
+    assert axis and max(axis) < 101  # but the scale belongs to the other 299 seconds
+
+
+def test_pdf_axis_ticks_are_round_numbers_inside_the_range():
+    assert report_pdf._ticks(99.58, 100.03) == pytest.approx([99.6, 99.7, 99.8, 99.9, 100.0])
+    assert report_pdf._ticks(0, 83.6) == pytest.approx([0, 20, 40, 60, 80])
+    assert report_pdf._ticks(5, 5) == [5]
+
+
+def test_pdf_numbers_use_a_true_minus_and_no_sign_on_zero():
+    assert report_pdf._money(-60.4) == "\u2212$60"
+    assert report_pdf._money(150) == "+$150"
+    assert report_pdf._money(-0.2) == "$0"
+    assert report_pdf._signed(-0.344, "+.2f") == "\u22120.34"
+    assert report_pdf._signed(0.0, "+,.0f") == "0"
+
+
+def _pdf_report(steps, stress_changes):
+    levels = ["caution", "warning", "critical"]
+    return {
+        "run_config": {"scenario": "volatility_spike", "preset": "stress_test", "seed": 3, "elapsed_seconds": steps, "agent_count": 200},
+        "generated_at": "2026-12-23T09:41:15+05:30",
+        "price_path": [{"timestamp": float(t), "price": 100 + (t % 9) / 100, "spread": 0.01, "depth": 9000 - t % 50} for t in range(steps)],
+        "order_flow": {"summary": {"buy_volume": 10, "sell_volume": 5, "match_rate": 11}, "trades": [{"price": 100, "quantity": 1}] * 40},
+        "agent_metrics": {f"{name}_{i}": {"agent_type": name, "total_pnl": i - 1, "num_trades": 3, "position": 5}
+                          for name in report_pdf.AGENT_NAMES for i in range(3)},
+        "validation_metrics": {key: 0.5 for key in report_pdf.METRIC_INFO},
+        "warning_timeline": [{"timestamp": float(i), "detector": "liquidity_stress", "warning_level": levels[i % 3], "stress_score": i / 200} for i in range(stress_changes)]
+        + [{"timestamp": float(i), "detector": "visible_liquidity", "side": "buy", "estimated_size": 1000 + i, "confidence": 0.6} for i in range(300)],
+    }
+
+
+@pytest.mark.parametrize("steps, stress_changes", [(0, 0), (1, 0), (120, 0), (23_400, 190)])
+def test_pdf_is_three_pages_in_the_site_typeface_however_busy_the_run(steps, stress_changes):
+    pdf = report_pdf.build_simulation_pdf(_pdf_report(steps, stress_changes))
+
+    assert len(re.findall(rb"/Type /Page\b", pdf)) == 3
+    assert b"FunnelDisplay-SemiBold" in pdf and b"FunnelSans-Regular" in pdf
+    assert b"Helvetica-Bold" not in pdf
+    assert len(pdf) < 200_000
+
+
+def test_pdf_shades_only_the_seconds_the_detector_was_raised():
+    calm_again = [
+        {"timestamp": 61.0, "until": 69.0, "detector": "liquidity_stress", "warning_level": "critical"},
+        {"timestamp": 300.0, "until": 304.0, "detector": "liquidity_stress", "warning_level": "caution"},
+    ]
+
+    assert report_pdf._stress_windows(calm_again) == [(60.0, 69.0)]
+
+
+def test_report_names_the_population_that_was_launched():
+    with TestClient(api_main.app) as client:
+        try:
+            assert client.post("/api/sandbox/create", json={"preset": "minimal", "seed": 5}).status_code == 200
+            client.post("/api/simulation/stop")
+            assert client.get("/api/simulation/report").json()["run_config"]["preset"] == "minimal"
+        finally:
+            api_main._stop_running_simulation()
+            api_main.simulator = None
+            api_main._last_simulation_report = None
+
+
+def test_pdf_prices_show_half_cents_and_group_seconds_like_the_site():
+    path = [{"timestamp": float(t), "price": 100.0} for t in range(1, 11)]
+    path[4]["price"] = 99.995  # second 5 belongs to the 5 to 9 candle
+
+    drawing = report_pdf._price_chart(path)
+    wicks = [shape for shape in drawing.contents if shape.__class__.__name__ == "Line" and shape.x1 == shape.x2]
+    assert len(wicks) == 3  # seconds 1-4, 5-9 and 10
+
+    assert report_pdf._price(99.995) == "99.995"
+    assert report_pdf._price(24315.05) == "24,315.05"
+    assert report_pdf._axis([99.995, 100.0, 100.005]) == ["99.995", "100.000", "100.005"]
+    assert report_pdf._axis([99.9, 100.0]) == ["99.90", "100.00"]

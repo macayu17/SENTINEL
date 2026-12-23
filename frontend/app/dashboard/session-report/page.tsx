@@ -33,6 +33,8 @@ function download(blob: Blob, name: string) {
 }
 
 const cell = (value: unknown) => (typeof value === 'number' ? value : Number(value));
+const peakScore = (row: Record<string, unknown>) => cell(row.peak_score ?? row.stress_score);
+const peakTime = (row: Record<string, unknown>) => sessionClock(cell(row.peak_time ?? row.timestamp));
 
 function Card({ id, title, aside, children, className = '' }: { id: string; title: string; aside?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -76,13 +78,11 @@ export default function SessionReportPage() {
     const tradedVolume = trades.reduce((total, t) => total + t.quantity, 0);
     const vwap = tradedVolume ? trades.reduce((total, t) => total + t.price * t.quantity, 0) / tradedVolume : null;
     const stressRows = report.warning_timeline.filter((w) => w.detector === 'liquidity_stress');
-    const peak = stressRows.reduce<(typeof stressRows)[number] | null>((best, row) => (!best || cell(row.stress_score) > cell(best.stress_score) ? row : best), null);
+    const peak = stressRows.reduce<(typeof stressRows)[number] | null>((best, row) => (!best || peakScore(row) > peakScore(best) ? row : best), null);
     const warnWindows: Array<[number, number]> = [];
-    stressRows.forEach((row, index) => {
+    stressRows.forEach((row) => {
       if (row.warning_level !== 'warning' && row.warning_level !== 'critical') return;
-      const start = cell(row.timestamp);
-      const next = stressRows[index + 1];
-      warnWindows.push([start * 1000, (next ? cell(next.timestamp) : start + interval) * 1000]);
+      warnWindows.push([cell(row.timestamp) * 1000, cell(row.until ?? row.timestamp) * 1000]);
     });
     return {
       path, interval, candles, spreadBps, tradedVolume, vwap, peak, warnWindows,
@@ -149,7 +149,7 @@ export default function SessionReportPage() {
   const summary = [
     `The mid moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${duration(run.elapsed_seconds)} of simulated trading.`,
     peak
-      ? `Liquidity stress peaked at ${num(cell(peak.stress_score))} (${String(peak.warning_level)}) at ${sessionClock(cell(peak.timestamp))}, across ${report.warning_timeline.length} detector transition${report.warning_timeline.length === 1 ? '' : 's'}.`
+      ? `Liquidity stress peaked at ${num(peakScore(peak))} (${String(peak.warning_level)}) at ${peakTime(peak)}, across ${report.warning_timeline.length} detector transition${report.warning_timeline.length === 1 ? '' : 's'}.`
       : 'The liquidity detector never left the safe band.',
     `The widest spread was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the session median)` : ''} at ${sessionClock(path[derived.maxSpreadIndex]?.timestamp)}, and visible depth bottomed at ${int(minDepth)}${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of median)` : ''}.`,
     largeFlags.length ? `${largeFlags.length} large visible level${largeFlags.length === 1 ? ' was' : 's were'} flagged.` : '',
@@ -187,7 +187,7 @@ export default function SessionReportPage() {
         <section aria-label="Key measurements" className="grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line sm:grid-cols-3 lg:grid-cols-6">
           {[
             ['Close', num(close, 3), `from ${num(open, 3)} · ${signed(change * 100, 2, '%')}`],
-            ['Peak stress', peak ? num(cell(peak.stress_score)) : '—', peak ? `${String(peak.warning_level)}, ${sessionClock(cell(peak.timestamp))}` : 'no warning raised'],
+            ['Peak stress', peak ? num(peakScore(peak)) : '—', peak ? `${String(peak.warning_level)}, ${peakTime(peak)}` : 'no warning raised'],
             ['Max spread', `${num(maxSpread, 1)} bps`, derived.medianSpread ? `${num(maxSpread / derived.medianSpread, 1)}× session median` : ''],
             ['Min visible depth', int(minDepth), derived.medianDepth ? `${pct(minDepth / derived.medianDepth)} of median` : ''],
             ['VWAP', num(derived.vwap, 3), `${int(derived.tradedVolume)} shares traded`],

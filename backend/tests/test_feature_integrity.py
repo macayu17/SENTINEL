@@ -341,3 +341,18 @@ def test_backend_exposes_only_sentinel_sim_workflow():
         assert not removed_path.exists()
 
     assert "growwapi" not in requirements.lower()
+
+
+def test_stress_warnings_record_when_they_ended_and_how_high_they_went():
+    api_main._reset_run_tracking()
+    try:
+        for second, (level, score) in enumerate([("safe", 0.1), ("critical", 0.7), ("critical", 0.95), ("critical", 0.8), ("safe", 0.1), ("safe", 0.1), ("caution", 0.3)]):
+            api_main._record_step_warnings(
+                state={"current_time": float(second)},
+                liquidity_prediction={"warning_level": level, "stress_score": score},
+                large_order_detection=None,
+            )
+        rows = [(w["warning_level"], w["timestamp"], w["until"], w["stress_score"], w["peak_score"], w["peak_time"]) for w in api_main._warning_timeline]
+        assert rows == [("critical", 1.0, 3.0, 0.7, 0.95, 2.0), ("caution", 6.0, 6.0, 0.3, 0.3, 6.0)]
+    finally:
+        api_main._reset_run_tracking()
