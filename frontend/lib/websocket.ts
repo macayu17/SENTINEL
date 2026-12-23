@@ -7,6 +7,7 @@ import { getWsBaseUrl } from '@/lib/runtime-config';
 
 const MAX_RETRIES = 5;
 const HANDSHAKE_TIMEOUT_MS = 4000;
+const SILENCE_TIMEOUT_MS = 3000; // the slowest session still sends one update a second
 
 function finiteNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -93,13 +94,18 @@ export function useMarketWebSocket() {
       const ws = new WebSocket(`${getWsBaseUrl()}/ws`);
       wsRef.current = ws;
 
-      // On a lossy network a handshake can hang for a minute. Drop it and try a fresh one;
-      // if the old socket opens after all, its onopen closes it.
-      setTimeout(() => {
-        if (wsRef.current !== ws || ws.readyState !== WebSocket.CONNECTING) return;
+      // On a lossy network a socket can hang for a minute, while opening or mid-session.
+      // Replace it with a fresh one; if a socket opens after all, its onopen closes it.
+      const replaceSocket = () => {
+        if (wsRef.current !== ws) return;
         wsRef.current = null;
+        if (ws.readyState === WebSocket.OPEN) ws.close();
         connect();
+      };
+      setTimeout(() => {
+        if (ws.readyState === WebSocket.CONNECTING) replaceSocket();
       }, HANDSHAKE_TIMEOUT_MS);
+      let silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
       ws.onopen = () => {
         if (wsRef.current !== ws) {
@@ -116,6 +122,8 @@ export function useMarketWebSocket() {
           if (data.type === 'market_update') {
             latestUpdateRef.current = normalizeMarketUpdate(data);
             scheduleFlush();
+            clearTimeout(silenceTimer);
+            silenceTimer = setTimeout(replaceSocket, SILENCE_TIMEOUT_MS);
           }
         } catch {
           // ignore malformed messages
@@ -123,6 +131,7 @@ export function useMarketWebSocket() {
       };
 
       ws.onclose = () => {
+        clearTimeout(silenceTimer);
         if (wsRef.current !== ws) return; // a newer socket owns the connection state
         setConnected(false);
         wsRef.current = null;

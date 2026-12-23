@@ -16,6 +16,20 @@ export type {
   SimulationReport,
 } from '@/types/api';
 
+// For reads only. On a lossy network one request can hang while a fresh one is answered at
+// once. The last try has no time limit, so a slow answer still arrives.
+async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+  for (const limit of [5000, 5000]) {
+    try {
+      const response = await fetch(url, { ...init, signal: AbortSignal.timeout(limit) });
+      return new Response(await response.blob(), response);
+    } catch {
+      // try again on a new connection
+    }
+  }
+  return fetch(url, init);
+}
+
 class SentinelAPI {
   async request<T>(path: string, options?: RequestInit): Promise<T> {
     const baseUrl = getApiBaseUrl();
@@ -23,7 +37,7 @@ class SentinelAPI {
     let response: Response;
 
     try {
-      response = await fetch(url, {
+      response = await (options?.method ? fetch : fetchWithRetry)(url, {
         ...options,
         headers: {
           'Content-Type': 'application/json',
@@ -111,7 +125,7 @@ class SentinelAPI {
   }
 
   async downloadSimulationReportPdf() {
-    const response = await fetch(`${getApiBaseUrl()}/api/simulation/report.pdf`);
+    const response = await fetchWithRetry(`${getApiBaseUrl()}/api/simulation/report.pdf`);
     if (!response.ok) throw new Error(`API error: ${response.status} ${response.statusText}`);
     return response.blob();
   }
