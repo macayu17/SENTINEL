@@ -31,8 +31,8 @@ export default function OrderBookPanel({ book, mid, spread, flagged }: {
     const hot = isFlagged(side, price);
     const fill = side === 'sell' ? (hot ? 'rgba(255,122,61,0.35)' : 'rgba(255,122,61,0.14)') : 'rgba(242,240,235,0.12)';
     return (
-      <div key={`${side}-${price}`} className="relative grid grid-cols-3 py-[3px] text-[13px]">
-        <span aria-hidden="true" className="absolute inset-y-0.5 right-0 rounded-[3px]" style={{ width: `${(size / peak) * 70}%`, background: fill }} />
+      <div key={`${side}-${price}`} className="relative grid grid-cols-3 py-[3px] pr-2 text-[13px]">
+        <span aria-hidden="true" className="absolute inset-y-px right-0 rounded-[3px] transition-[width] duration-150 ease-out" style={{ width: `${(size / peak) * 70}%`, background: fill }} />
         <span className={`relative font-semibold ${side === 'sell' ? 'text-accent' : ''}`}>{num(price, 2)}</span>
         <span className="relative text-right">{int(size)}{hot ? <span className="sr-only"> (flagged large level)</span> : null}</span>
         <span className="relative text-right text-fg-muted">{int(cum)}</span>
@@ -41,12 +41,12 @@ export default function OrderBookPanel({ book, mid, spread, flagged }: {
   };
 
   return (
-    <Panel title="Order book · L2" caption={`${LEVELS} levels per side · tick 0.01`} className="flex-[1_1_380px]">
+    <Panel title="Order book" caption={`best ${LEVELS} prices each side`} className="flex-[1_1_380px]">
       {!asks.length && !bids.length ? <EmptyState>Waiting for the order book.</EmptyState> : (
         <div className="flex flex-col">
-          <div className="grid grid-cols-3 py-1 text-[11px] text-fg-muted"><Term label="Price" info={TERM_GLOSSARY.Price} /><Term label="Size" info={TERM_GLOSSARY.Size} className="justify-self-end" /><Term label="Cumulative" info={TERM_GLOSSARY.Cumulative} className="justify-self-end" /></div>
+          <div className="grid grid-cols-3 py-1 pr-2 text-[11px] text-fg-muted"><Term label="Price" info={TERM_GLOSSARY.Price} /><Term label="Size" info={TERM_GLOSSARY.Size} className="justify-self-end" /><Term label="Cumulative" info={TERM_GLOSSARY.Cumulative} className="justify-self-end" /></div>
           {asks.map((level, i) => ({ level, cum: askCum[i] })).reverse().map(({ level, cum }) => row('sell', level.price, level.size, cum))}
-          <div className="my-0.5 flex flex-wrap justify-between gap-2 border-y border-line py-[7px] text-[13px]">
+          <div className="my-0.5 flex flex-wrap justify-between gap-2 border-y border-line py-[7px] pr-2 text-[13px]">
             <span className="font-bold">Mid {num(mid, 3)}</span>
             <span className="text-fg-muted">spread {num(spread, 2)} · {num(spreadBps, 1)} bps</span>
           </div>

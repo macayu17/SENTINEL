@@ -44,7 +44,7 @@ class SentinelAPI {
       } catch {
         // keep status text fallback
       }
-      throw new Error(`API error: ${detail}`);
+      throw new Error(detail);
     }
     return response.json();
   }

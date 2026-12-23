@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Panel, Segmented, EmptyState, Term } from '@/components/ui/primitives';
 import { TERM_GLOSSARY } from '@/lib/glossary';
-import { groupByType, int, num, sessionClock, signed } from '@/lib/format';
+import { groupByType, humanize, int, num, sessionClock, signed } from '@/lib/format';
 import type { MarketUpdate } from '@/types/market';
 
 type Tab = 'agents' | 'orders' | 'events';
@@ -31,14 +31,14 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
             <tbody>
               {agents.map((row) => (
                 <tr key={row.type}>
-                  <td className="font-semibold">{row.type}</td>
+                  <td className="font-semibold">{humanize(row.type)}</td>
                   <td className="num text-fg-muted">{row.count}</td>
                   <td className="num">{signed(row.position, 0)}</td>
                   <td className="num">{int(row.trades)}</td>
                   <td className="num">{signed(row.realized)}</td>
                   <td className="num">{signed(row.unrealized)}</td>
                   <td className="num font-bold" style={{ color: row.total < 0 ? 'var(--accent)' : 'var(--fg)' }}>{signed(row.total)}</td>
-                  <td style={{ color: row.halted ? 'var(--accent)' : 'var(--fg-muted)' }}>{row.halted ? `${row.halted} halted · risk limit` : 'active'}</td>
+                  <td style={{ color: row.halted ? 'var(--accent)' : 'var(--fg-muted)' }}>{row.halted ? `${row.halted} halted · risk limit` : 'Active'}</td>
                 </tr>
               ))}
             </tbody>
@@ -54,10 +54,10 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
                   <td className="text-fg-muted">{sessionClock(order.timestamp, true)}</td>
                   <td className="text-fg-muted">{order.id}</td>
                   <td>{order.agent_id}</td>
-                  <td className="font-semibold" style={{ color: order.side === 'SELL' ? 'var(--accent)' : 'var(--fg)' }}>{order.side}</td>
+                  <td className="font-semibold" style={{ color: order.side === 'SELL' ? 'var(--accent)' : 'var(--fg)' }}>{humanize(order.side.toLowerCase())}</td>
                   <td className="num">{num(order.price, 2)}</td>
                   <td className="num">{int(order.quantity)}</td>
-                  <td>{order.status}</td>
+                  <td>{humanize(order.status)}</td>
                 </tr>
               ))}
             </tbody>
@@ -72,8 +72,8 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
                 <tr key={event.id}>
                   <td className="text-fg-muted">{sessionClock(event.timestamp, true)}</td>
                   <td className="text-fg-muted">{int(event.step)}</td>
-                  <td>{event.type}</td>
-                  <td className="font-semibold" style={{ color: SEVERITY_COLOR[event.severity] ?? 'var(--fg-muted)' }}>{event.severity}</td>
+                  <td>{humanize(event.type)}</td>
+                  <td className="font-semibold" style={{ color: SEVERITY_COLOR[event.severity] ?? 'var(--fg-muted)' }}>{humanize(event.severity)}</td>
                   <td>{event.message}</td>
                 </tr>
               ))}

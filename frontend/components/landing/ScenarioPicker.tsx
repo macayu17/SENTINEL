@@ -20,7 +20,7 @@ export default function ScenarioPicker() {
       <div role="tablist" aria-label="Scenarios" className="flex flex-wrap gap-2.5">
         {SCENARIOS.map(([key, label]) => (
           <button key={key} id={`tab-${key}`} type="button" role="tab" aria-selected={key === current} aria-controls="scenario-panel" onClick={() => setCurrent(key)}
-            className={`btn btn-pill min-h-[50px] px-[22px] text-[17px] font-bold text-ink ${key === current ? 'bg-accent' : 'bg-paper-3'}`}>
+            className={`btn btn-pill btn-paper min-h-[50px] px-[22px] text-[17px] font-bold ${key === current ? 'bg-accent' : 'bg-paper-3'}`}>
             {label}
           </button>
         ))}

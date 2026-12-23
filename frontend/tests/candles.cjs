@@ -3,11 +3,15 @@ const fs = require('node:fs');
 const ts = require('typescript');
 const Module = require('node:module');
 const path = require('node:path');
-const file = path.resolve(__dirname, '../lib/candles.ts');
-const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 } });
-const loaded = new Module(file);
-loaded._compile(compiled.outputText, file);
-const { aggregateCandles } = loaded.exports;
+function load(relative) {
+  const file = path.resolve(__dirname, relative);
+  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 } });
+  const loaded = new Module(file);
+  loaded._compile(compiled.outputText, file);
+  return loaded.exports;
+}
+const { aggregateCandles, mergeSpans, priceTicks, timeTicks } = load('../lib/candles.ts');
+const { humanize, num, signed } = load('../lib/format.ts');
 const points = [
   { receivedAt: 2900, price: 101 },
   { receivedAt: 1000, price: 100 },
@@ -26,3 +30,29 @@ assert.deepEqual(aggregateCandles([], 1000), []);
 assert.throws(() => aggregateCandles(points, 0), RangeError);
 assert.equal(aggregateCandles(points, 5000)[0].close, 104);
 console.log('Candle aggregation: passed (boundaries, order, OHLC, missing values, immutability)');
+
+assert.deepEqual(priceTicks(99.966, 100.049), { values: [99.98, 100, 100.02, 100.04], digits: 2 });
+assert.deepEqual(priceTicks(99.995, 100.005), { values: [99.996, 99.998, 100, 100.002, 100.004], digits: 3 });
+assert.deepEqual(priceTicks(81, 119), { values: [90, 100, 110], digits: 2 });
+
+const everyFive = (count, from = 0) => Array.from({ length: count }, (_, i) => (from + i * 5) * 1000);
+assert.deepEqual(timeTicks(everyFive(22), 5000, 40), [0, 12]);
+assert.deepEqual(timeTicks(everyFive(13, 50), 5000, 40), [2]);
+assert.deepEqual(timeTicks([], 5000, 40), []);
+
+assert.deepEqual(mergeSpans([[7, 9], [0, 2], [2, 3], [8, 12]]), [[0, 3], [7, 12]]);
+assert.deepEqual(mergeSpans([]), []);
+console.log('Chart axes: passed (round prices, round times, merged spans)');
+
+assert.equal(signed(1.2), '+1.20');
+assert.equal(signed(-0.4), '−0.40');
+assert.equal(signed(0, 0), '0');
+assert.equal(signed(-0.001), '0.00');
+assert.equal(signed(0.001, 2, '%'), '0.00%');
+assert.equal(num(-0.001), '0.00');
+assert.equal(num(-1.5), '−1.50');
+assert.equal(num(1234.5, 1), '1,234.5');
+assert.equal(humanize('liquidity_shock'), 'Liquidity shock');
+assert.equal(humanize('MarketMaker'), 'Market maker');
+assert.equal(humanize('HFT'), 'HFT');
+console.log('Formatting: passed (zero has no sign, readable names)');

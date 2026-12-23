@@ -45,7 +45,7 @@ export default function BreakIt() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col">
             <span className="font-bold">risk score</span>
-            <span className="font-display text-[clamp(80px,14vw,120px)] font-extrabold leading-[0.85] tracking-[-0.06em]" style={{ color: risk >= 55 ? 'var(--accent-deep)' : 'var(--ink)' }}>{risk}</span>
+            <span className="font-display text-[clamp(80px,14vw,120px)] font-extrabold leading-none tracking-[-0.04em]" style={{ color: risk >= 55 ? 'var(--accent-deep)' : 'var(--ink)' }}>{risk}</span>
           </div>
           <span className="rounded-full px-[18px] py-1.5 font-display text-[28px] font-extrabold" style={{ background: bg === 'var(--paper-3)' ? 'var(--paper)' : bg, color: fg }}>{label}</span>
         </div>
@@ -53,7 +53,7 @@ export default function BreakIt() {
         <div className="mt-auto flex flex-wrap gap-2.5">
           <button type="button" onClick={pull} className="btn btn-pill min-h-[52px] bg-ink px-[22px] text-[17px] font-bold text-fg">pull the buyers</button>
           <button type="button" onClick={dump} className="btn btn-pill btn-accent min-h-[52px] px-[22px] text-[17px] font-bold">dump 3,000 shares</button>
-          <button type="button" onClick={reset} className="btn btn-pill min-h-[52px] bg-paper px-[22px] text-[17px] font-bold text-ink">reset</button>
+          <button type="button" onClick={reset} className="btn btn-pill btn-paper min-h-[52px] px-[22px] text-[17px] font-bold">reset</button>
         </div>
       </div>
     </div>

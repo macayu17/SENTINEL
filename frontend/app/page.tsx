@@ -38,7 +38,7 @@ const TAPE = [
   { label: 'REPORT', value: 'json + pdf' },
 ];
 
-const display = 'm-0 font-display font-extrabold tracking-[-0.05em]';
+const display = 'm-0 font-display font-extrabold tracking-[-0.04em]';
 const band = 'mx-auto flex max-w-[1280px] flex-col px-5 py-[clamp(72px,10vw,120px)] sm:px-10';
 
 export default function Home() {
@@ -48,10 +48,10 @@ export default function Home() {
         <header className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-5 py-6 sm:px-10">
           <span className="font-display text-[26px] font-extrabold tracking-[-0.03em]">sentinel</span>
           <nav aria-label="Primary" className="flex flex-wrap items-center gap-x-7 gap-y-2 font-medium">
-            <a href="#how" className="no-underline">how it works</a>
-            <Link href="/docs" className="no-underline">docs</Link>
-            <LocalNavLink className="no-underline" />
-            <a href={GITHUB} className="no-underline">github</a>
+            <a href="#how" className="link">how it works</a>
+            <Link href="/docs" className="link">docs</Link>
+            <LocalNavLink className="link" />
+            <a href={GITHUB} className="link">github</a>
             <Link href="/start" className="btn btn-pill btn-light min-h-[46px] px-[22px] font-bold">try it</Link>
           </nav>
         </header>
@@ -76,8 +76,8 @@ export default function Home() {
           <h2 className={`${display} max-w-[900px] text-[clamp(52px,8vw,96px)] leading-[0.92]`}>40 bots. one market. zero chill.</h2>
           <div className="grid gap-8" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
             {[['11', 'bot personalities'], ['7', 'ways to ruin their day'], ['1μs', 'for the fastest bot to react']].map(([value, label]) => (
-              <div key={label} className="flex flex-col">
-                <span className={`${display} text-[clamp(80px,12vw,120px)] leading-[0.9]`}>{value}</span>
+              <div key={label} className="flex flex-col gap-3">
+                <span className={`${display} text-[clamp(80px,12vw,120px)] leading-none`}>{value}</span>
                 <span className="text-xl font-medium">{label}</span>
               </div>
             ))}
@@ -87,10 +87,10 @@ export default function Home() {
 
       <section id="how" className="bg-ink text-fg">
         <div className={`${band} gap-6`}>
-          <p className="m-0 mb-4 text-xl font-bold text-accent">how it works</p>
+          <h2 className={`${display} mb-6 text-[clamp(52px,8vw,96px)] leading-[0.92]`}>how it works.</h2>
           {STEPS.map(([title, body]) => (
             <div key={title} className="grid items-baseline gap-x-10 gap-y-2 border-t border-fg/15 py-5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))' }}>
-              <h3 className="m-0 font-display text-[clamp(44px,6vw,72px)] font-extrabold leading-[0.95] tracking-[-0.04em]">{title}</h3>
+              <h3 className="m-0 font-display text-[clamp(30px,4vw,44px)] font-bold leading-[1.05] tracking-[-0.03em]">{title}</h3>
               <p className="m-0 max-w-[480px] text-xl">{body}</p>
             </div>
           ))}
@@ -100,10 +100,7 @@ export default function Home() {
       <section id="break" className="on-paper bg-paper text-ink">
         <div className={`${band} gap-9`}>
           <div className="flex flex-wrap items-end justify-between gap-6">
-            <div className="flex flex-col gap-2.5">
-              <span className="font-bold text-accent-deep">try it</span>
-              <h2 className={`${display} text-[clamp(52px,8vw,96px)] leading-[0.92]`}>try to break it.</h2>
-            </div>
+            <h2 className={`${display} text-[clamp(52px,8vw,96px)] leading-[0.92]`}>try to break it.</h2>
             <p className="m-0 max-w-[420px] text-xl text-paper-muted">this is a tiny order book. mess with it and watch the risk score react.</p>
           </div>
           <BreakIt />
@@ -134,7 +131,7 @@ export default function Home() {
       <section className="bg-ink text-fg">
         <div className={`${band} !grid items-end gap-14`} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))' }}>
           <div className="flex flex-col gap-2">
-            <span className={`${display} text-[clamp(110px,16vw,180px)] leading-[0.85] !tracking-[-0.06em]`}>0.89</span>
+            <span className={`${display} text-[clamp(110px,16vw,180px)] leading-none`}>0.89</span>
             <span className="max-w-[440px] text-xl text-[#b9b7b0]">how well the warning model sees a liquidity crunch coming a minute out, on NASDAQ stocks it never trained on (ROC-AUC, where 1.0 is perfect).</span>
           </div>
           <div className="flex flex-col gap-3">
@@ -148,13 +145,13 @@ export default function Home() {
         <div className={`${band} items-start gap-7`}>
           <h2 className={`${display} text-[clamp(52px,8vw,96px)] leading-[0.92]`}>run it on your laptop.</h2>
           <CopyCommand command="docker-compose up --build" />
-          <Link href="/start" className="text-xl font-bold">or try it right here →</Link>
+          <Link href="/start" className="link text-xl font-bold">or try it right here →</Link>
         </div>
       </section>
 
       <footer className="border-t border-line bg-ink text-[#b9b7b0]">
         <div className="mx-auto flex max-w-[1280px] flex-wrap justify-end gap-3 px-5 py-8 text-base sm:px-10">
-          <a href={GITHUB}>github</a>
+          <a href={GITHUB} className="link">github</a>
         </div>
       </footer>
     </div>

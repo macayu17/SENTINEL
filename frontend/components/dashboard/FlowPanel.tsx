@@ -28,7 +28,7 @@ export default function FlowPanel({ data, buckets }: {
   ];
 
   return (
-    <Panel title="Order flow" caption="counters: whole run · aggressor volume: last 10 s" className="flex-[1_1_380px]">
+    <Panel title="Order flow" caption="whole run" className="flex-[1_1_380px]">
       <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {counters.map((item) => (
           <div key={item.label}>
@@ -39,7 +39,7 @@ export default function FlowPanel({ data, buckets }: {
       </dl>
 
       <div className="flex flex-col gap-1.5">
-        <div className="flex justify-between text-xs text-fg-muted"><Term label="Aggressor buy volume" title="Aggressor volume" info={TERM_GLOSSARY['Aggressor volume']} /><span>Aggressor sell volume</span></div>
+        <div className="flex justify-between text-xs text-fg-muted"><Term label="Aggressive buying, last 10 s" title="Aggressor volume" info={TERM_GLOSSARY['Aggressor volume']} /><span>Aggressive selling</span></div>
         <div className="flex h-2.5 gap-[3px] overflow-hidden rounded-[5px]" aria-hidden="true">
           {total ? <>
             <span className="rounded-[5px] bg-fg" style={{ width: `${(buy / total) * 100}%` }} />
@@ -48,15 +48,16 @@ export default function FlowPanel({ data, buckets }: {
         </div>
         <div className="flex justify-between text-[13px] font-semibold">
           <span>{int(buy)} · {total ? Math.round((buy / total) * 100) : 0}%</span>
-          <span>{int(sell)} · {total ? Math.round((sell / total) * 100) : 0}%</span>
+          <span className="text-accent">{int(sell)} · {total ? Math.round((sell / total) * 100) : 0}%</span>
         </div>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-fg-muted">Aggressor volume per 5 s bucket (buy up, sell down)</span>
-        <div role="img" aria-label={`Aggressor buy and sell volume over the last ${buckets.length} five-second buckets`} className="grid h-[90px] gap-0.5" style={{ gridTemplateColumns: `repeat(24, minmax(0, 1fr))` }}>
+      <div className="flex flex-1 flex-col gap-1.5">
+        <span className="text-xs text-fg-muted">Last two minutes, buying above the line and selling below</span>
+        <div role="img" aria-label={`Aggressor buy and sell volume over the last ${buckets.length} five-second buckets`} className="relative grid min-h-[110px] flex-1 gap-0.5" style={{ gridTemplateColumns: `repeat(24, minmax(0, 1fr))` }}>
+          <span className="absolute inset-x-0 top-1/2 h-px bg-line-strong" />
           {buckets.map((bucket) => (
-            <div key={bucket.t} className="flex h-[90px] flex-col">
+            <div key={bucket.t} className="relative flex flex-col">
               <div className="flex flex-1 items-end"><div className="w-full rounded-t-sm bg-fg-2" style={{ height: `${(bucket.buy / peak) * 100}%` }} /></div>
               <div className="flex flex-1 items-start"><div className="w-full rounded-b-sm bg-accent" style={{ height: `${(bucket.sell / peak) * 100}%` }} /></div>
             </div>
@@ -69,7 +70,7 @@ export default function FlowPanel({ data, buckets }: {
           <div><Term label="Fundamental value" info={TERM_GLOSSARY['Fundamental value']} className="!flex text-[11px] text-fg-muted" /><span className="font-semibold">{num(oracle.fundamental_value, 3)}</span></div>
           <div><Term label="Mispricing" info={TERM_GLOSSARY.Mispricing} className="!flex text-[11px] text-fg-muted" /><span className="font-semibold">{signed((oracle.mispricing_pct ?? 0) * 100, 1, ' bps')}</span></div>
           <div><Term label="Oracle noise σ" info={TERM_GLOSSARY['Oracle noise σ']} className="!flex text-[11px] text-fg-muted" /><span className="font-semibold">{num(oracle.observation_noise, 3)}</span></div>
-        </> : <p className="col-span-3 m-0 text-fg-muted">Fundamental value hidden: informed access is off for this run.</p>}
+        </> : <p className="col-span-3 m-0 text-fg-muted">The fair-value oracle is off for this run.</p>}
       </div>
     </Panel>
   );

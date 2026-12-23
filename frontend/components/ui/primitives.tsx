@@ -3,10 +3,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 /**
- * Small "i" button that explains a term on hover, keyboard focus or tap.
+ * A dotted-underlined term that explains itself on hover, keyboard focus or tap.
  * The tooltip is fixed-positioned so panels with overflow hidden never clip it.
  */
-export function InfoTip({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+export function InfoTip({ label, title, children }: { label: ReactNode; title?: string; children: ReactNode }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; above: boolean } | null>(null);
@@ -27,20 +27,19 @@ export function InfoTip({ label, title, children }: { label: string; title?: str
     return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
   }, [pos]);
   return (
-    <span className="inline-flex align-middle" onMouseEnter={show} onMouseLeave={hide}>
+    <span className="inline-flex min-w-0" onMouseEnter={show} onMouseLeave={hide}>
       <button
         ref={button}
         type="button"
-        aria-label={`What is ${label}?`}
         aria-describedby={id}
         aria-expanded={pos !== null}
         onClick={show}  /* a tap fires hover, focus and click: opening (never toggling) keeps it open */
         onFocus={show}
         onBlur={hide}
         onKeyDown={(event) => { if (event.key === 'Escape') hide(); }}
-        className="relative grid size-[15px] flex-none place-items-center rounded-full border border-line-strong bg-transparent p-0 font-sans text-[9.5px] font-bold italic leading-none text-fg-muted transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:border-fg-muted hover:text-fg focus-visible:text-fg"
+        className="min-w-0 cursor-help truncate border-0 bg-transparent p-0 text-left underline decoration-line-dim decoration-dotted decoration-1 underline-offset-[3px] transition-colors hover:text-fg hover:decoration-fg-muted focus-visible:text-fg"
       >
-        i
+        {label}
       </button>
       <span
         id={id}
@@ -56,13 +55,12 @@ export function InfoTip({ label, title, children }: { label: string; title?: str
   );
 }
 
-/** A label followed by its info button, when there is something to explain. */
+/** A label that explains itself when there is something to explain. */
 export function Term({ label, info, title, className = '' }: { label: ReactNode; info?: string; title?: string; className?: string }) {
   if (!info) return <span className={className}>{label}</span>;
   return (
-    <span className={`inline-flex min-w-0 items-center gap-1.5 ${className}`}>
-      <span className="truncate">{label}</span>
-      <InfoTip label={typeof label === 'string' ? label : title ?? 'this'} title={title}>{info}</InfoTip>
+    <span className={`inline-flex min-w-0 ${className}`}>
+      <InfoTip label={label} title={title}>{info}</InfoTip>
     </span>
   );
 }
@@ -80,9 +78,9 @@ export function Panel({ title, caption, actions, children, className = '', flush
   const id = useId();
   return (
     <section aria-labelledby={id} className={`min-w-0 rounded-panel bg-ink-2 ${flush ? 'overflow-hidden' : 'flex flex-col gap-3 px-[18px] py-4'} ${className}`}>
-      <div className={`flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${flush ? 'border-b border-line px-[18px] py-3' : ''}`}>
+      <div className={`flex flex-wrap justify-between gap-x-3 gap-y-1 ${actions ? 'items-center' : 'items-baseline'} ${flush ? 'border-b border-line px-[18px] py-3' : ''}`}>
         <h2 id={id} className="m-0 text-[15px] font-semibold">{title}</h2>
-        {caption ? <span className="text-xs text-fg-muted">{caption}</span> : null}
+        {caption ? <span className={`text-xs text-fg-muted ${actions ? 'mr-auto' : ''}`}>{caption}</span> : null}
         {actions}
       </div>
       {children}
@@ -91,9 +89,14 @@ export function Panel({ title, caption, actions, children, className = '', flush
 }
 
 /** KPI strip: cells separated by 1px rules. */
-export function StatGrid({ label, min = 150, children }: { label: string; min?: number; children: ReactNode }) {
+export function StatGrid({ label, columns = 'grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))]', children }: {
+  label: string;
+  /** Column classes, for a cell count that should never leave a gap. */
+  columns?: string;
+  children: ReactNode;
+}) {
   return (
-    <section aria-label={label} className="grid gap-px overflow-hidden rounded-panel bg-line" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))` }}>
+    <section aria-label={label} className={`grid gap-px overflow-hidden rounded-panel bg-line ${columns}`}>
       {children}
     </section>
   );
@@ -139,7 +142,7 @@ export function Segmented<T extends string>({ label, options, value, onChange, r
             aria-checked={role === 'radio' ? on : undefined}
             aria-selected={role === 'tab' ? on : undefined}
             onClick={() => onChange(option.value)}
-            className={`shrink-0 rounded-lg border-0 px-3 font-semibold ${size === 'sm' ? 'min-h-[30px] min-w-[44px] text-xs' : 'min-h-[34px] text-[13px]'} ${on ? 'bg-line-strong text-fg' : 'bg-transparent text-fg-muted'}`}
+            className={`shrink-0 rounded-lg border-0 px-3 font-semibold ${size === 'sm' ? 'min-h-[30px] min-w-[44px] text-xs' : 'min-h-[34px] text-[13px]'} transition-colors ${on ? 'bg-line-strong text-fg' : 'bg-transparent text-fg-muted hover:text-fg'}`}
           >
             {option.label}
           </button>
@@ -149,12 +152,13 @@ export function Segmented<T extends string>({ label, options, value, onChange, r
   );
 }
 
-/** Thin horizontal bar; `value` is a 0–1 share of the track. */
-export function Meter({ value, color = 'var(--fg-2)', height = 6 }: { value: number; color?: string; height?: number }) {
+/** Thin horizontal bar; `value` is a 0–1 share of the track, `mark` a reference point on it. */
+export function Meter({ value, mark, color = 'var(--fg-2)', height = 6 }: { value: number; mark?: number; color?: string; height?: number }) {
   const width = `${Math.max(0, Math.min(1, value)) * 100}%`;
   return (
-    <span className="block overflow-hidden rounded-full bg-line" style={{ height }} aria-hidden="true">
+    <span className="relative block overflow-hidden rounded-full bg-line" style={{ height }} aria-hidden="true">
       <span className="block h-full rounded-full" style={{ width, background: color }} />
+      {mark !== undefined && <span className="absolute inset-y-0 w-0.5 bg-ink-2" style={{ left: `calc(${mark * 100}% - 1px)` }} />}
     </span>
   );
 }
@@ -167,9 +171,9 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`flex h-[26px] w-[46px] flex-none rounded-full border-0 p-[3px] ${checked ? 'justify-end bg-accent' : 'justify-start bg-line-strong'}`}
+      className={`flex h-[26px] w-[46px] flex-none rounded-full border-0 p-[3px] transition-colors duration-200 ${checked ? 'bg-accent' : 'bg-line-strong hover:bg-line-dim'}`}
     >
-      <span className="size-5 rounded-full bg-fg" />
+      <span className={`size-5 rounded-full bg-fg transition-transform duration-200 ease-out ${checked ? 'translate-x-5' : ''}`} />
     </button>
   );
 }
@@ -177,7 +181,7 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
 export function StatusDot({ live, label }: { live: boolean; label: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-2 text-[13px] font-semibold" role="status">
-      <span className="size-2 rounded-full" style={{ background: live ? 'var(--accent)' : '#7a7a82' }} aria-hidden="true" />
+      <span className="size-2 rounded-full" style={{ background: live ? 'var(--live)' : 'var(--line-dim)' }} aria-hidden="true" />
       {label}
     </span>
   );

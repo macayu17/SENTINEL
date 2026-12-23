@@ -6,7 +6,9 @@ const SESSION_OPEN_SECONDS = 9.5 * 3600; // sim time 0 is the 09:30 open of a 6.
 const ok = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 export function num(value: unknown, digits = 2): string {
-  return ok(value) ? value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
+  if (!ok(value)) return '—';
+  const rounded = Number(value.toFixed(digits)) || 0; // || 0 turns −0 into 0
+  return rounded.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−');
 }
 
 export function int(value: unknown): string {
@@ -17,7 +19,17 @@ export function int(value: unknown): string {
 export function signed(value: unknown, digits = 2, suffix = ''): string {
   if (!ok(value)) return '—';
   const body = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  return `${value < 0 ? '−' : '+'}${body}${suffix}`;
+  const sign = Number(value.toFixed(digits)) === 0 ? '' : value < 0 ? '−' : '+';
+  return `${sign}${body}${suffix}`;
+}
+
+/** Backend identifiers as words: 'liquidity_shock' → 'Liquidity shock', 'MarketMaker' → 'Market maker'. */
+export function humanize(id: string): string {
+  const words = id.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2').split(' ');
+  return words.map((word, i) => {
+    if (/^[A-Z]+$/.test(word)) return word;
+    return i ? word.toLowerCase() : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  }).join(' ');
 }
 
 export function pct(value: unknown, digits = 0): string {

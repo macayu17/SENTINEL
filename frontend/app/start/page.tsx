@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import AppHeader from '@/components/ui/AppHeader';
 import { Meter, Segmented, StatusDot, Switch } from '@/components/ui/primitives';
 import { api, type HistoricalDataset, type LatencyMode, type SandboxPreset, type SandboxScenario } from '@/lib/api-client';
-import { num } from '@/lib/format';
+import { humanize, num } from '@/lib/format';
 import { saveRunMeta } from '@/lib/run-meta';
 import { getApiBaseUrl } from '@/lib/runtime-config';
 import { useMarketStore } from '@/store/market-store';
@@ -17,9 +17,9 @@ const LATENCY_HELP: Record<LatencyMode, string> = {
 };
 
 const LATENCIES: Array<{ value: LatencyMode; label: string }> = [
-  { value: 'zero', label: 'zero' },
-  { value: 'deterministic', label: 'deterministic' },
-  { value: 'cubic', label: 'cubic' },
+  { value: 'zero', label: 'Zero' },
+  { value: 'deterministic', label: 'Deterministic' },
+  { value: 'cubic', label: 'Cubic' },
 ];
 
 const clamp = (value: number, fallback: number, min: number, max: number) =>
@@ -58,6 +58,7 @@ export default function StartPage() {
   const [speed, setSpeed] = useState('1');
   const [backend, setBackend] = useState<'checking' | 'ready' | 'running' | 'offline'>('checking');
   const [error, setError] = useState('');
+  const [importError, setImportError] = useState('');
   const [launching, setLaunching] = useState(false);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export default function StartPage() {
 
   const selected = presets[preset];
   const selectedScenario = scenarios.find((s) => s.name === scenario);
-  const composition = useMemo(() => Object.entries(selected?.agents ?? {}), [selected]);
+  const composition = useMemo(() => Object.entries(selected?.agents ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]), [selected]);
   const largest = Math.max(1, ...composition.map(([, n]) => n));
   const host = useMemo(() => { try { return new URL(getApiBaseUrl()).host; } catch { return 'backend'; } }, []);
 
@@ -118,21 +119,21 @@ export default function StartPage() {
   };
 
   const importHistorical = async (file: File) => {
-    setImporting(true); setError('');
+    setImporting(true); setImportError('');
     try {
       const dataset = await api.importHistoricalCsv(file);
       setHistoricalDatasets((current) => [...current, dataset]);
       setHistoricalDatasetId(dataset.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Historical import failed.');
+      setImportError(caught instanceof Error ? caught.message : 'Historical import failed.');
     } finally { setImporting(false); }
   };
 
   const status = {
-    checking: 'Checking backend…',
-    ready: `Backend ready · ${host}`,
-    running: `Session running · ${host}`,
-    offline: `Backend offline · ${host}`,
+    checking: 'Connecting…',
+    ready: 'Simulator ready',
+    running: 'Session running',
+    offline: `Simulator offline · ${host}`,
   }[backend];
 
   return (
@@ -142,20 +143,20 @@ export default function StartPage() {
       <main className="mx-auto flex max-w-[1320px] flex-wrap items-start gap-4 px-4 pb-14 pt-7 sm:px-6">
         <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-4">
           <div className="flex flex-col gap-1 pb-2">
-            <h1 className="m-0 font-display text-[34px] font-semibold tracking-[-0.02em]">Configure a run</h1>
-            <p className="m-0 text-fg-muted">Choose an agent population, a market scenario and the run parameters. The same seed reproduces the same run.</p>
+            <h1 className="m-0 font-display text-[34px] font-semibold leading-tight tracking-[-0.02em]">Configure a run</h1>
+            <p className="m-0 text-[15px] text-fg-muted">Pick who trades and what goes wrong. The same seed reproduces the same run.</p>
           </div>
 
-          <Section id="preset" title="1 · Agent preset" aside="GET /api/sandbox/presets">
+          <Section id="preset" title="Who trades">
             <div role="radiogroup" aria-labelledby="preset" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))' }}>
               {Object.entries(presets).map(([key, item]) => {
                 const on = key === preset;
                 return (
                   <button key={key} type="button" role="radio" aria-checked={on} onClick={() => pickPreset(key)}
-                    className={`flex flex-col gap-0.5 rounded-xl border p-3.5 text-left ${on ? 'border-accent bg-accent-wash' : 'border-line bg-ink'}`}>
-                    <span className="font-bold">{item.name}</span>
-                    <span className="font-display text-[26px] font-semibold">{total(item)} agents</span>
-                    <span className="text-xs text-fg-muted">oracle {item.oracle ? 'on' : 'off'} · latency {item.latency}</span>
+                    className={`flex flex-col gap-0.5 rounded-[10px] border p-3.5 text-left transition-colors ${on ? 'border-accent bg-accent-wash' : 'border-line bg-ink hover:border-line-dim'}`}>
+                    <span className="font-semibold">{item.name}</span>
+                    <span className="font-display text-[26px] font-semibold leading-tight">{total(item)} agents</span>
+                    <span className="text-xs text-fg-muted">{humanize(item.latency)} latency{item.oracle ? ', oracle on' : ''}</span>
                   </button>
                 );
               })}
@@ -163,23 +164,23 @@ export default function StartPage() {
             </div>
           </Section>
 
-          <Section id="scenario" title="2 · Market scenario" aside="multipliers vs. normal session">
+          <Section id="scenario" title="What happens" aside="multipliers against a normal session">
             <div className="overflow-x-auto">
               <table role="radiogroup" aria-labelledby="scenario" className="data-table min-w-[680px]">
-                <thead><tr><th scope="col">Scenario</th><th scope="col" className="num">Spread</th><th scope="col" className="num">Volatility</th><th scope="col" className="num">Seed depth</th><th scope="col" className="num">Order TTL</th><th scope="col">Notes</th></tr></thead>
+                <thead><tr><th scope="col">Scenario</th><th scope="col" className="num">Spread</th><th scope="col" className="num">Volatility</th><th scope="col" className="num whitespace-nowrap">Book depth</th><th scope="col" className="num whitespace-nowrap">Order life</th><th scope="col">What to expect</th></tr></thead>
                 <tbody>
                   {scenarios.map((item) => {
                     const on = item.name === scenario;
                     return (
                       <tr key={item.name} role="radio" aria-checked={on} tabIndex={0} onClick={() => setScenario(item.name)}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setScenario(item.name); } }}
-                        className="cursor-pointer" style={{ background: on ? 'var(--accent-wash)' : undefined }}>
+                        className="cursor-pointer -outline-offset-2" style={{ background: on ? 'var(--accent-wash)' : undefined }}>
                         <td>
                           <span className="flex items-center gap-2.5">
-                            <span aria-hidden="true" className="inline-flex size-3.5 items-center justify-center rounded-full border-[1.5px]" style={{ borderColor: on ? 'var(--accent)' : 'var(--line-dim)' }}>
+                            <span aria-hidden="true" className="inline-flex size-3.5 flex-none items-center justify-center rounded-full border-[1.5px]" style={{ borderColor: on ? 'var(--accent)' : 'var(--line-dim)' }}>
                               <span className="size-1.5 rounded-full" style={{ background: on ? 'var(--accent)' : 'transparent' }} />
                             </span>
-                            <span className="flex flex-col"><span className="font-semibold">{item.label}</span><span className="text-[11px] text-fg-muted">{item.name}</span></span>
+                            <span className="whitespace-nowrap font-semibold">{item.label}</span>
                           </span>
                         </td>
                         <td className="num">{times(item.spread_multiplier)}</td>
@@ -195,26 +196,23 @@ export default function StartPage() {
             </div>
           </Section>
 
-          <Section id="params" title="3 · Run parameters">
+          <Section id="params" title="Run settings">
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))' }}>
               <label className="flex flex-col gap-1.5 text-xs text-fg-muted">Initial price
                 <input className="field" type="number" min="0.01" step="0.01" value={initialPrice} onChange={(e) => setInitialPrice(e.target.value)} />
               </label>
               <label className="flex flex-col gap-1.5 text-xs text-fg-muted">Random seed
-                <input className="field" type="number" step="1" placeholder="random" value={seed} onChange={(e) => setSeed(e.target.value)} />
+                <input className="field" type="number" step="1" placeholder="Random" value={seed} onChange={(e) => setSeed(e.target.value)} />
               </label>
               <label className="flex flex-col gap-1.5 text-xs text-fg-muted">Speed multiplier
-                <input className="field" type="number" min="0.1" max="20" step="0.25" value={speed} onChange={(e) => setSpeed(e.target.value)} />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs text-fg-muted">Duration (s)
-                <input className="field opacity-60" type="text" readOnly value="server default" aria-describedby="duration-note" />
-                <span id="duration-note" className="text-[11px]">Set by SIMULATION_DURATION on the backend.</span>
+                <input className="field" type="number" min="0.1" max="20" step="0.1" value={speed} onChange={(e) => setSpeed(e.target.value)} aria-describedby="speed-note" />
               </label>
             </div>
+            <p id="speed-note" className="m-0 text-[13px] text-fg-muted">At 1× the market moves about ten simulated seconds every real second. The run ends at the close, or when you stop it.</p>
             <div className="flex flex-col gap-2">
               <span className="text-xs text-fg-muted">Latency model</span>
               <Segmented label="Latency model" options={LATENCIES} value={latency} onChange={setLatency} />
-              <span className="text-[13px] text-fg-2">{LATENCY_HELP[latency]}</span>
+              <span className="text-[13px] text-fg-muted">{LATENCY_HELP[latency]}</span>
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-line pt-3.5">
               <span className="flex flex-col">
@@ -224,44 +222,48 @@ export default function StartPage() {
               <Switch label="Fundamental value oracle" checked={oracle} onChange={setOracle} />
             </div>
           </Section>
-          <Section id="historical" title="4 · Historical reference (optional)" aside="POST /api/historical/import">
-            <p className="m-0 text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first as the public reference while agents and the selected scenario interact with the book.</p>
+          <Section id="historical" title="Replay real prices" aside="optional">
+            <p className="m-0 max-w-[70ch] text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first while the agents and your scenario trade around them.</p>
             <div className="flex flex-wrap items-center gap-3">
-              <input className="field max-w-full" type="file" accept=".csv,text/csv" disabled={importing} onChange={(e) => { const file = e.target.files?.[0]; if (file) void importHistorical(file); }} />
-              {historicalDatasets.length > 0 && <select className="field min-w-[260px]" value={historicalDatasetId} onChange={(e) => setHistoricalDatasetId(e.target.value)} aria-label="Historical dataset">
-                <option value="">Synthetic reference</option>
+              <label className="btn" aria-disabled={importing}>
+                {importing ? 'Importing…' : 'Choose CSV'}
+                <input className="sr-only" type="file" accept=".csv,text/csv" disabled={importing} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importHistorical(file); }} />
+              </label>
+              {historicalDatasets.length > 0 && <select className="field !w-auto min-w-0 max-w-full flex-[1_1_260px]" value={historicalDatasetId} onChange={(e) => setHistoricalDatasetId(e.target.value)} aria-label="Historical dataset">
+                <option value="">Simulated prices (no replay)</option>
                 {historicalDatasets.map((item) => <option key={item.id} value={item.id}>{item.symbol} · {item.points} points · {item.filename}</option>)}
               </select>}
             </div>
-            {historicalDatasetId && <p className="m-0 text-xs text-accent">Historical replay selected. Run duration follows the imported rows.</p>}
+            {importError && <p role="alert" className="m-0 text-[13px] text-alert-fg">{importError}</p>}
+            {historicalDatasetId && <p role="status" className="m-0 text-[13px] text-fg-2">This run replays the imported prices and ends with the last row.</p>}
           </Section>
         </div>
 
         <aside aria-labelledby="summary" className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 rounded-panel bg-ink-2 p-[18px] lg:sticky lg:top-4">
-          <h2 id="summary" className="m-0 text-[15px] font-semibold">Run configuration</h2>
+          <h2 id="summary" className="m-0 text-[15px] font-semibold">Your run</h2>
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
             {[
-              ['Preset', selected ? `${selected.name} · ${total(selected)}` : '—'],
-              ['Scenario', scenario],
-              ['Latency', latency],
-              ['Oracle', oracle ? 'on' : 'off'],
-              ['Seed', seed.trim() || 'random'],
+              ['Population', selected ? `${selected.name}, ${total(selected)} agents` : '—'],
+              ['Scenario', selectedScenario?.label ?? humanize(scenario)],
+              ['Latency', humanize(latency)],
+              ['Oracle', oracle ? 'On' : 'Off'],
+              ['Seed', seed.trim() || 'Random'],
             ].map(([label, value]) => (
               <div key={label} className="contents"><dt className="text-fg-muted">{label}</dt><dd className="m-0 text-right font-semibold">{value}</dd></div>
             ))}
           </dl>
           <div className="flex flex-col gap-1.5 border-t border-line pt-3">
-            <span className="text-xs text-fg-muted">Agent composition</span>
+            <span className="text-xs text-fg-muted">Agents</span>
             {composition.map(([type, count]) => (
               <div key={type} className="grid grid-cols-[120px_1fr_36px] items-center gap-2.5 text-[13px]">
-                <span className="truncate">{type}</span>
+                <span className="truncate">{humanize(type)}</span>
                 <Meter value={count / largest} color={type === 'Spoofing' ? 'var(--accent)' : 'var(--fg-2)'} />
                 <span className="text-right font-semibold">{count}</span>
               </div>
             ))}
           </div>
           {selectedScenario?.enable_spoofing && (
-            <p className="m-0 rounded-[10px] bg-alert-bg px-3 py-2.5 text-[13px] text-alert-fg">This scenario adds Spoofing agents (quote layering) on top of the preset.</p>
+            <p className="m-0 rounded-[10px] bg-alert-bg px-3 py-2.5 text-[13px] text-alert-fg">This scenario adds spoofing agents on top of the preset.</p>
           )}
           {selectedScenario && selectedScenario.institutional_multiplier !== 1 && (
             <p className="m-0 text-[13px] text-fg-muted">Institutional activity × {num(selectedScenario.institutional_multiplier, 2)} in this scenario.</p>
@@ -269,10 +271,9 @@ export default function StartPage() {
           {backend === 'running' && <p className="m-0 text-[13px] text-fg-muted">A session is already running. Launching replaces it.</p>}
           {error && <p role="alert" className="m-0 text-[13px] text-alert-fg">{error}</p>}
           <button type="button" onClick={launch} disabled={launching || backend === 'offline' || !selected}
-            className="btn btn-accent min-h-12 rounded-xl text-[15px] font-bold">
+            className="btn btn-accent min-h-12 text-[15px]">
             {launching ? 'Launching…' : 'Launch session'}
           </button>
-          <span className="text-center text-xs text-fg-muted">POST /api/sandbox/create</span>
         </aside>
       </main>
     </div>

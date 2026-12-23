@@ -76,7 +76,7 @@ export const TERM_GLOSSARY: Record<string, string> = {
   'Bid depth': 'Total shares waiting to buy across the 10 best price levels. The note compares it with the session median.',
   'Ask depth': 'Total shares waiting to sell across the 10 best price levels. The note compares it with the session median.',
   Imbalance: 'Bid depth minus ask depth, divided by the total: −1 is all sellers, +1 all buyers, 0 balanced.',
-  Volatility: 'How much the price has been moving, scaled to a yearly figure so it compares with quoted stock volatility (large US stocks are typically 15–30%).',
+  Volatility: 'How much the price has been moving over the last five minutes, scaled to a yearly figure so it compares with quoted stock volatility (large US stocks are typically 15–30%).',
   VWAP: 'Volume-weighted average price: the average price of every trade this session, weighted by size. Estimated from the trades the dashboard has seen.',
   'Match rate': 'Share of submitted orders that traded at least partly. The rest are still waiting, cancelled or expired.',
   // Order flow

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import AppHeader from '@/components/ui/AppHeader';
 import CandleChart from '@/components/ui/CandleChart';
-import { LEVEL_COLOR, bps, duration, groupByType, int, median, num, pct, sessionClock, signed } from '@/lib/format';
+import { LEVEL_COLOR, bps, duration, groupByType, humanize, int, median, num, pct, sessionClock, signed } from '@/lib/format';
 import { aggregateCandles } from '@/lib/candles';
 import { api } from '@/lib/api-client';
 import { loadRunMeta } from '@/lib/run-meta';
@@ -17,7 +17,7 @@ const TERMS: Array<[string, string]> = [
   ['Visible depth', 'Total resting quantity on the book across the displayed levels.'],
   ['Imbalance', '(bid depth − ask depth) / (bid depth + ask depth). Negative means a sell-heavy book.'],
   ['Liquidity stress', 'Score from 0 to 1 from spread, depth, volatility and flow against their trailing baselines. Health is 1 − stress.'],
-  ['large_level', 'A visible price level far larger than the median level, with its share of that side of the book.'],
+  ['Large order', 'A visible price level far larger than the median level, with its share of that side of the book.'],
   ['Match rate', 'Orders that traded at least once, as a share of orders submitted.'],
   ['VWAP', 'Volume-weighted average price of the recorded trades.'],
   ['Marked PnL', 'Realized PnL plus open positions valued at the final mid price.'],
@@ -149,7 +149,7 @@ export default function SessionReportPage() {
   const summary = [
     `The mid moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${duration(run.elapsed_seconds)} of simulated trading.`,
     peak
-      ? `Liquidity stress peaked at ${num(cell(peak.stress_score))} (${String(peak.warning_level)}) at ${sessionClock(cell(peak.timestamp))}, across ${report.warning_timeline.length} detector transitions.`
+      ? `Liquidity stress peaked at ${num(cell(peak.stress_score))} (${String(peak.warning_level)}) at ${sessionClock(cell(peak.timestamp))}, across ${report.warning_timeline.length} detector transition${report.warning_timeline.length === 1 ? '' : 's'}.`
       : 'The liquidity detector never left the safe band.',
     `The widest spread was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the session median)` : ''} at ${sessionClock(path[derived.maxSpreadIndex]?.timestamp)}, and visible depth bottomed at ${int(minDepth)}${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of median)` : ''}.`,
     largeFlags.length ? `${largeFlags.length} large visible level${largeFlags.length === 1 ? ' was' : 's were'} flagged.` : '',
@@ -160,18 +160,18 @@ export default function SessionReportPage() {
     <div className="min-h-screen bg-ink text-fg [font-variant-numeric:tabular-nums]">
       <div className="no-print">{header}</div>
       <main className="mx-auto flex max-w-[1200px] flex-col gap-3.5 px-4 pb-16 pt-7 sm:px-6">
-        <section className="flex flex-col gap-1.5 pb-1.5">
-          <span className="text-xs tracking-[0.04em] text-fg-muted">SENTINEL · SIMULATION SESSION RECORD · {run.venue}</span>
-          <h1 className="m-0 font-display text-[36px] font-semibold leading-tight tracking-[-0.02em]">{run.scenario.replaceAll('_', ' ')}, {preset.replaceAll('_', ' ')} population</h1>
+        <section className="flex flex-col gap-1 pb-1.5">
+          <h1 className="m-0 font-display text-[36px] font-semibold leading-tight tracking-[-0.02em]">{humanize(run.scenario)}, {humanize(preset).toLowerCase()} population</h1>
+          <p className="m-0 text-[15px] text-fg-muted">Session report from a simulated {run.venue} venue</p>
         </section>
 
-        <section aria-label="Configuration" className="grid gap-px overflow-hidden rounded-panel bg-line" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))' }}>
+        <section aria-label="Configuration" className="grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line sm:grid-cols-4 lg:grid-cols-7 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
           {[
-            ['Scenario', run.scenario],
-            ['Preset', `${preset} · ${run.agent_count} agents`],
-            ['Seed', run.seed == null ? 'random' : String(run.seed)],
-            ['Latency', run.latency_mode.toLowerCase()],
-            ['Oracle', run.informed_access ? 'on' : 'off'],
+            ['Scenario', humanize(run.scenario)],
+            ['Population', `${humanize(preset)}, ${run.agent_count}`],
+            ['Seed', run.seed == null ? 'Random' : String(run.seed)],
+            ['Latency', humanize(run.latency_mode.toLowerCase())],
+            ['Oracle', run.informed_access ? 'On' : 'Off'],
             ['Elapsed', duration(run.elapsed_seconds)],
             ['Generated', new Date(report.generated_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })],
           ].map(([label, value]) => (
@@ -180,18 +180,18 @@ export default function SessionReportPage() {
         </section>
 
         <section aria-labelledby="summary" className="flex flex-col gap-2.5 rounded-panel bg-paper px-6 py-[22px] text-ink">
-          <h2 id="summary" className="m-0 text-[15px] font-bold">Executive summary</h2>
-          <p className="m-0 max-w-[900px] text-base">{summary}</p>
+          <h2 id="summary" className="m-0 text-[15px] font-semibold">Summary</h2>
+          <p className="m-0 max-w-[900px] text-base [text-wrap:pretty]">{summary}</p>
         </section>
 
-        <section aria-label="Key measurements" className="grid gap-px overflow-hidden rounded-panel bg-line" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))' }}>
+        <section aria-label="Key measurements" className="grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line sm:grid-cols-3 lg:grid-cols-6">
           {[
             ['Close', num(close, 3), `from ${num(open, 3)} · ${signed(change * 100, 2, '%')}`],
             ['Peak stress', peak ? num(cell(peak.stress_score)) : '—', peak ? `${String(peak.warning_level)}, ${sessionClock(cell(peak.timestamp))}` : 'no warning raised'],
             ['Max spread', `${num(maxSpread, 1)} bps`, derived.medianSpread ? `${num(maxSpread / derived.medianSpread, 1)}× session median` : ''],
             ['Min visible depth', int(minDepth), derived.medianDepth ? `${pct(minDepth / derived.medianDepth)} of median` : ''],
             ['VWAP', num(derived.vwap, 3), `${int(derived.tradedVolume)} shares traded`],
-            ['Mean volatility', `${num((report.validation_metrics.volatility_mean ?? 0) * 100, 1)}%`, 'realized, annualized'],
+            ['Volatility', report.validation_metrics.volatility_mean ? `${num(report.validation_metrics.volatility_mean * 100, 1)}%` : '—', 'whole session, annualized'],
           ].map(([label, value, note]) => (
             <div key={label} className="flex min-w-0 flex-col gap-0.5 bg-ink-2 px-4 py-3.5">
               <span className="text-xs text-fg-muted">{label}</span>
@@ -201,33 +201,33 @@ export default function SessionReportPage() {
           ))}
         </section>
 
-        <Card id="tape" title="Candle tape" aside={`${derived.interval}-second OHLC · shaded where stress reached warning`}>
+        <Card id="tape" title="Price, spread and depth" aside={`${derived.interval}-second candles · shaded where stress reached warning`}>
           {derived.candles.length ? (
             <>
               <CandleChart candles={derived.candles} shade={derived.warnWindows} height={260} showVolume={false}
                 timeLabel={(ms) => sessionClock(ms / 1000)} label={`${derived.interval}-second candles for the whole run`} />
-              <Sparkline label="spread bps" values={derived.spreadBps} color="var(--accent)" />
-              <Sparkline label="visible depth" values={path.map((p) => p.depth)} color="var(--fg-2)" />
+              <Sparkline label="Spread, bps" digits={1} points={path.map((p, i) => [p.timestamp, derived.spreadBps[i]])} span={derived.candles.length * derived.interval} color="var(--accent)" />
+              <Sparkline label="Visible depth, shares" digits={0} points={path.map((p) => [p.timestamp, p.depth])} span={derived.candles.length * derived.interval} color="var(--fg-2)" />
             </>
           ) : <p className="m-0 text-fg-muted">No price observations were recorded.</p>}
         </Card>
 
         <div className="flex flex-wrap items-stretch gap-3.5">
-          <Card id="detectors" title="Detector record" aside={report.warning_timeline.length > detectors.length ? `first ${detectors.length} of ${report.warning_timeline.length}` : `${detectors.length} transitions`} className="flex-[1_1_520px]">
+          <Card id="detectors" title="Warnings" aside={report.warning_timeline.length > detectors.length ? `first ${detectors.length} of ${report.warning_timeline.length}` : `${detectors.length} transitions`} className="flex-[1_1_520px]">
             {detectors.length ? (
               <div className="max-h-[420px] overflow-auto">
                 <table className="data-table min-w-[420px]">
-                  <thead><tr><th scope="col">Time</th><th scope="col">Detector</th><th scope="col">Transition</th><th scope="col" className="num">Value</th></tr></thead>
+                  <thead><tr><th scope="col">Time</th><th scope="col">Detector</th><th scope="col">Changed to</th><th scope="col" className="num">Score</th></tr></thead>
                   <tbody>
                     {detectors.map((row, index) => {
                       const stress = row.detector === 'liquidity_stress';
                       const level = String(row.warning_level ?? '');
                       return (
                         <tr key={`${row.timestamp}-${index}`}>
-                          <td className="text-fg-muted">{sessionClock(cell(row.timestamp), true)}</td>
-                          <td>{stress ? 'liquidity_stress' : 'large_order'}</td>
+                          <td className="text-fg-muted">{sessionClock(cell(row.timestamp))}</td>
+                          <td>{stress ? 'Liquidity stress' : 'Large order'}</td>
                           <td className="font-semibold" style={{ color: stress ? LEVEL_COLOR[level] : 'var(--accent)' }}>
-                            {stress ? `→ ${level}` : `flag ${String(row.side ?? '').toUpperCase()} ${int(cell(row.estimated_size))}`}
+                            {stress ? humanize(level) : `${humanize(String(row.side ?? ''))} ${int(cell(row.estimated_size))} shares`}
                           </td>
                           <td className="num">{stress ? num(cell(row.stress_score)) : num(cell(row.confidence))}</td>
                         </tr>
@@ -238,7 +238,7 @@ export default function SessionReportPage() {
               </div>
             ) : <p className="m-0 text-[13px] text-fg-muted">No detector crossed a warning threshold during this run.</p>}
           </Card>
-          <Card id="accounting" title="Execution accounting" className="flex-[1_1_380px]">
+          <Card id="accounting" title="Orders and execution" className="flex-[1_1_380px]">
             <Pairs rows={[
               ['Orders submitted', int(flow.submitted_orders)],
               ['Fills', int(flow.summary.fills)],
@@ -256,8 +256,8 @@ export default function SessionReportPage() {
 
         <section aria-labelledby="outcomes" className="overflow-hidden rounded-panel bg-ink-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-[18px] py-3.5">
-            <h2 id="outcomes" className="m-0 text-[15px] font-semibold">Participant outcomes</h2>
-            <span className="text-xs text-fg-muted">grouped by agent type · PnL marked to final mid {num(close, 3)}</span>
+            <h2 id="outcomes" className="m-0 text-[15px] font-semibold">Who made money</h2>
+            <span className="text-xs text-fg-muted">PnL marked to the final mid, {num(close, 3)}</span>
           </div>
           <div className="overflow-x-auto">
             <table className="data-table min-w-[780px]">
@@ -265,11 +265,11 @@ export default function SessionReportPage() {
               <tbody>
                 {derived.groups.map((g) => (
                   <tr key={g.type}>
-                    <td className="font-semibold">{g.type}</td>
+                    <td className="font-semibold">{humanize(g.type)}</td>
                     <td className="num text-fg-muted">{g.count}</td>
                     <td className="num">{int(g.trades)}</td>
                     <td className="num">{signed(g.position, 0)}</td>
-                    <td className="num">{g.halted ? g.halted : 'no'}</td>
+                    <td className="num">{g.halted}</td>
                     <td>
                       <span className="grid h-2 grid-cols-2" aria-hidden="true">
                         <span className="flex justify-end border-r border-line-dim"><span className="h-2 rounded-l bg-accent" style={{ width: `${(Math.max(0, -g.total) / maxPnl) * 100}%` }} /></span>
@@ -315,18 +315,24 @@ export default function SessionReportPage() {
   );
 }
 
-/** A labelled one-line series under the candles, downsampled to ~300 points. */
-function Sparkline({ label, values, color }: { label: string; values: number[]; color: string }) {
-  const stride = Math.max(1, Math.ceil(values.length / 300));
-  const points = values.filter((_, i) => i % stride === 0);
-  const lo = Math.min(...points);
-  const hi = Math.max(...points);
-  const line = points.map((v, i) => `${((i / Math.max(1, points.length - 1)) * 1000).toFixed(1)},${(36 - ((v - lo) / Math.max(1e-9, hi - lo)) * 32).toFixed(1)}`).join(' ');
+/** A one-line series under the candles, on the same time axis: `span` seconds across the candle plot. */
+function Sparkline({ label, points, span, digits, color }: { label: string; points: Array<[number, number]>; span: number; digits: number; color: string }) {
+  const stride = Math.max(1, Math.ceil(points.length / 600));
+  const values = points.map(([, value]) => value);
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  // Keep each stride's largest move, so a one-second spike survives downsampling.
+  const middle = median(values) ?? lo;
+  const kept: Array<[number, number]> = [];
+  for (let i = 0; i < points.length; i += stride) {
+    kept.push(points.slice(i, i + stride).reduce((best, point) => (Math.abs(point[1] - middle) > Math.abs(best[1] - middle) ? point : best)));
+  }
+  const line = kept.map(([t, v]) => `${((t / span) * 1000).toFixed(1)},${(36 - ((v - lo) / Math.max(1e-9, hi - lo)) * 32).toFixed(1)}`).join(' ');
   return (
-    <div className="flex items-center gap-3 border-t border-line pt-2">
-      <span className="w-24 flex-none text-[11px] text-fg-muted">{label}<br />{num(lo, 1)}–{num(hi, 1)}</span>
-      <svg viewBox="0 0 1000 40" preserveAspectRatio="none" className="h-10 min-w-0 flex-1" role="img" aria-label={`${label} over the run, from ${num(lo, 1)} to ${num(hi, 1)}`}>
-        <polyline points={line} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+    <div className="flex flex-col gap-1 border-t border-line pt-2.5">
+      <span className="flex justify-between gap-3 text-xs text-fg-muted">{label}<span>low {num(lo, digits)}, high {num(hi, digits)}</span></span>
+      <svg viewBox="0 0 1000 40" preserveAspectRatio="none" className="mr-16 h-11 min-w-0" role="img" aria-label={`${label} over the run, from ${num(lo, digits)} to ${num(hi, digits)}`}>
+        <polyline points={line} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
     </div>
   );
