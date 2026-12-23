@@ -105,7 +105,7 @@ GLOSSARY = [
     ("Bid and ask", "The best price someone will pay (bid) and the best price someone will sell at (ask)."),
     ("Spread", "Ask minus bid: the cost of trading immediately. 1 basis point (bp) is 0.01% of the price."),
     ("Depth", "Shares waiting in the book across the 10 best prices on each side. More depth means big orders move the price less."),
-    ("Liquidity shock", "A moment when the spread reaches 2.5 times normal or depth falls to 40% of normal."),
+    ("Liquidity shock", "A moment when the spread reaches 2.5 times normal or depth falls to 40% of normal, for at least 3 seconds."),
     ("Stress score", "The model's probability, 0 to 1, that a liquidity shock starts within the next 60 seconds."),
     ("Warning levels", "Safe below 0.20, caution to 0.40, warning to 0.60, critical above."),
     ("Large level", "One visible price level far bigger than the rest of the book."),

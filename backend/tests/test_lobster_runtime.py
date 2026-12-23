@@ -36,7 +36,7 @@ def test_predictor_feeds_the_shared_tracker_and_applies_calibration(tmp_path):
     with path.open("wb") as output:
         pickle.dump({
             "model": StubBooster(),
-            "artifact_type": "lobster_nasdaq_liquidity_shock",
+            "artifact_type": "liquidity_stress",
             "feature_names": list(FEATURE_NAMES),
             "calibration": {"raw": [0.0, 1.0], "calibrated": [0.0, 0.5]},
         }, output)
@@ -44,7 +44,7 @@ def test_predictor_feeds_the_shared_tracker_and_applies_calibration(tmp_path):
     predictor = LiquidityShockPredictor(model_path=str(path))
     result = predictor.predict(_state())
 
-    assert result["method"] == "lobster_nasdaq_model"
+    assert result["method"] == "order_book_model"
     assert result["probability"] == 0.4  # 0.8 raw through the calibration line
     assert predictor.model.last_shape == (1, len(FEATURE_NAMES))
     assert set(result["features"]) == set(FEATURE_NAMES)
@@ -53,7 +53,7 @@ def test_predictor_feeds_the_shared_tracker_and_applies_calibration(tmp_path):
 def test_shipped_model_loads_with_the_declared_requirements():
     predictor = LiquidityShockPredictor()
 
-    assert predictor.predict(_state())["method"] == "lobster_nasdaq_model"
+    assert predictor.predict(_state())["method"] == "order_book_model"
 
 
 def test_predictor_stays_quiet_until_it_has_the_history_it_was_trained_with():
@@ -65,7 +65,53 @@ def test_predictor_stays_quiet_until_it_has_the_history_it_was_trained_with():
 
     assert {r["method"] for r in early} == {"calibrating"}
     assert {r["warning_level"] for r in early} == {"safe"}
-    assert ready["method"] == "lobster_nasdaq_model"
+    assert ready["method"] == "order_book_model"
 
     predictor.reset()
     assert predictor.predict(_state())["method"] == "calibrating"  # every run learns its own normal
+
+
+def test_a_shock_under_way_is_critical_until_the_book_has_been_calm_for_ten_seconds(tmp_path):
+    path = tmp_path / "model.pkl"
+    with path.open("wb") as output:
+        pickle.dump({"model": StubBooster(), "artifact_type": "liquidity_stress", "feature_names": list(FEATURE_NAMES),
+                     "calibration": {"raw": [0.0, 1.0], "calibrated": [0.0, 0.125]}}, output)  # always forecasts 0.1
+    predictor = LiquidityShockPredictor(model_path=str(path))
+    thin = {**_state(), "bid_depth": 600, "ask_depth": 600, "total_depth": 1_200}
+    feed = lambda state, seconds: [predictor.predict(state) for _ in range(seconds)]
+    feed(_state(), 100)
+
+    assert {r["warning_level"] for r in feed(thin, 2) + feed(_state(), 5)} == {"safe"}  # a flicker
+
+    shock = feed(thin, 5)
+    assert [r["warning_level"] for r in shock] == ["safe", "safe", "critical", "critical", "critical"]
+    assert shock[-1]["stress_score"] == 1.0 and shock[-1]["probability"] == 0.1  # the forecast itself is unchanged
+
+    after = [r["warning_level"] for r in feed(_state(), 12)]
+    assert after == ["critical"] * 9 + ["safe"] * 3
+
+    broken = {**_state(), "spread": 0.24}  # 12 times normal: too extreme to wait three seconds
+    assert predictor.predict(broken)["warning_level"] == "critical"
+
+
+def _live_warnings(scenario_name, steps=400, seed=11):
+    """Warning levels a visitor sees, on a session set up like the website's default."""
+    from backend.src.market.scenario import get_scenario_config
+    from backend.src.market.simulator import MarketSimulator, create_sandbox_agents
+
+    scenario = get_scenario_config(scenario_name)
+    simulator = MarketSimulator(create_sandbox_agents("balanced", scenario=scenario, seed=seed), seed=seed, scenario=scenario)
+    simulator.running = True
+    predictor = LiquidityShockPredictor(warmup_observations=60)
+    return [predictor.predict(simulator.step())["warning_level"] for _ in range(steps)]
+
+
+def test_a_normal_session_stays_quiet():
+    assert set(_live_warnings("normal")) == {"safe"}
+
+
+def test_a_liquidity_shock_turns_critical_and_then_clears():
+    levels = _live_warnings("liquidity_shock")
+    critical = [second for second, level in enumerate(levels) if level == "critical"]
+    assert critical and critical[0] <= 63      # the shock hits at second 60
+    assert set(levels[150:]) == {"safe"}       # and is over a minute and a half later

@@ -1,0 +1,310 @@
+{
+  "artifact_type": "liquidity_stress",
+  "label_definition": "within the next 60 s, for 3 s in a row: spread >= 2.5x its 5 minute median, or visible depth <= 40% of it",
+  "trained_on": {
+    "nse": {
+      "stocks": 120,
+      "recordings": [
+        "2026-08-13-09",
+        "2026-08-14-13",
+        "2026-08-14-14",
+        "2026-08-14-15",
+        "2026-08-17-10",
+        "2026-08-17-11",
+        "2026-08-18-11"
+      ],
+      "readings": 259636
+    },
+    "nasdaq": {
+      "stocks": [
+        "AAPL",
+        "AMZN",
+        "GOOG",
+        "INTC",
+        "MSFT"
+      ],
+      "day": "2012-06-21",
+      "readings": 38800
+    },
+    "simulator": {
+      "runs": 112,
+      "readings": 73342
+    }
+  },
+  "feature_names": [
+    "spread_ratio",
+    "depth_ratio",
+    "bid_depth_ratio",
+    "ask_depth_ratio",
+    "depth_change_1s",
+    "depth_change_5s",
+    "spread_change_5s",
+    "imbalance",
+    "top_imbalance",
+    "vol_ratio",
+    "flow_pressure",
+    "recent_stress",
+    "max_spread_ratio_10s",
+    "min_depth_ratio_10s",
+    "since_stress",
+    "depth_change_30s",
+    "max_spread_ratio_60s",
+    "min_depth_ratio_60s",
+    "stress_300s",
+    "stress_900s",
+    "spread_ratio_60s",
+    "spread_ratio_900s",
+    "depth_ratio_60s",
+    "depth_ratio_900s",
+    "minute_vs_normal",
+    "spread_p95_300s",
+    "depth_p05_300s",
+    "vol_ratio_300s",
+    "near_share",
+    "span_ratio",
+    "depth_dist_ratio",
+    "depth_volatility_10s",
+    "spread_vol_10s",
+    "abs_flow_30s"
+  ],
+  "model": {
+    "library": "lightgbm",
+    "rounds": 250,
+    "objective": "binary",
+    "learning_rate": 0.05,
+    "num_leaves": 15,
+    "min_data_in_leaf": 1500,
+    "bagging_fraction": 0.7,
+    "bagging_freq": 1,
+    "feature_fraction": 0.6,
+    "lambda_l2": 100.0,
+    "seed": 0
+  },
+  "results_on_unseen_data": {
+    "nse_later_days": {
+      "model": {
+        "roc_auc": 0.8542,
+        "roc_auc_before_it_starts": 0.8088,
+        "roc_auc_inside_one_recording": 0.744,
+        "average_precision": 0.6714,
+        "positive_rate": 0.1846,
+        "readings": 99809,
+        "recordings": 318
+      },
+      "rule_baseline": {
+        "roc_auc": 0.719,
+        "roc_auc_before_it_starts": 0.6256,
+        "roc_auc_inside_one_recording": 0.6909,
+        "average_precision": 0.5456,
+        "positive_rate": 0.1846,
+        "readings": 99809,
+        "recordings": 318
+      }
+    },
+    "nse_later_days_unseen_stocks": {
+      "model": {
+        "roc_auc": 0.8601,
+        "roc_auc_before_it_starts": 0.7988,
+        "roc_auc_inside_one_recording": 0.7788,
+        "average_precision": 0.6999,
+        "positive_rate": 0.1721,
+        "readings": 37950,
+        "recordings": 118
+      },
+      "rule_baseline": {
+        "roc_auc": 0.7553,
+        "roc_auc_before_it_starts": 0.6441,
+        "roc_auc_inside_one_recording": 0.7303,
+        "average_precision": 0.6003,
+        "positive_rate": 0.1721,
+        "readings": 37950,
+        "recordings": 118
+      }
+    },
+    "nasdaq_stock_left_out": {
+      "AAPL": {
+        "model": {
+          "roc_auc": 0.8938,
+          "roc_auc_before_it_starts": 0.8734,
+          "roc_auc_inside_one_recording": 0.8938,
+          "average_precision": 0.5188,
+          "positive_rate": 0.0452,
+          "readings": 7760,
+          "recordings": 1
+        },
+        "rule_baseline": {
+          "roc_auc": 0.7827,
+          "roc_auc_before_it_starts": 0.7395,
+          "roc_auc_inside_one_recording": 0.7827,
+          "average_precision": 0.3549,
+          "positive_rate": 0.0452,
+          "readings": 7760,
+          "recordings": 1
+        }
+      },
+      "AMZN": {
+        "model": {
+          "roc_auc": 0.9081,
+          "roc_auc_before_it_starts": 0.9038,
+          "roc_auc_inside_one_recording": 0.9081,
+          "average_precision": 0.0881,
+          "positive_rate": 0.0077,
+          "readings": 7760,
+          "recordings": 1
+        },
+        "rule_baseline": {
+          "roc_auc": 0.6243,
+          "roc_auc_before_it_starts": 0.6049,
+          "roc_auc_inside_one_recording": 0.6243,
+          "average_precision": 0.0591,
+          "positive_rate": 0.0077,
+          "readings": 7760,
+          "recordings": 1
+        }
+      },
+      "GOOG": {
+        "model": {
+          "roc_auc": 0.8705,
+          "roc_auc_before_it_starts": 0.8422,
+          "roc_auc_inside_one_recording": 0.8705,
+          "average_precision": 0.3409,
+          "positive_rate": 0.0126,
+          "readings": 7760,
+          "recordings": 1
+        },
+        "rule_baseline": {
+          "roc_auc": 0.7283,
+          "roc_auc_before_it_starts": 0.6677,
+          "roc_auc_inside_one_recording": 0.7283,
+          "average_precision": 0.2312,
+          "positive_rate": 0.0126,
+          "readings": 7760,
+          "recordings": 1
+        }
+      },
+      "INTC": {
+        "model": {
+          "roc_auc": 0.9977,
+          "roc_auc_before_it_starts": 0.9977,
+          "roc_auc_inside_one_recording": 0.9977,
+          "average_precision": 0.4029,
+          "positive_rate": 0.0027,
+          "readings": 7760,
+          "recordings": 1
+        },
+        "rule_baseline": {
+          "roc_auc": 0.6146,
+          "roc_auc_before_it_starts": 0.5741,
+          "roc_auc_inside_one_recording": 0.6146,
+          "average_precision": 0.0725,
+          "positive_rate": 0.0027,
+          "readings": 7760,
+          "recordings": 1
+        }
+      },
+      "MSFT": {
+        "model": {
+          "roc_auc": 0.8475,
+          "roc_auc_before_it_starts": 0.8397,
+          "roc_auc_inside_one_recording": 0.8475,
+          "average_precision": 0.0268,
+          "positive_rate": 0.0026,
+          "readings": 7760,
+          "recordings": 1
+        },
+        "rule_baseline": {
+          "roc_auc": 0.9467,
+          "roc_auc_before_it_starts": 0.944,
+          "roc_auc_inside_one_recording": 0.9467,
+          "average_precision": 0.1236,
+          "positive_rate": 0.0026,
+          "readings": 7760,
+          "recordings": 1
+        }
+      }
+    },
+    "simulator": {
+      "model": {
+        "roc_auc": 0.8506,
+        "roc_auc_before_it_starts": 0.8478,
+        "roc_auc_inside_one_recording": 0.6379,
+        "average_precision": 0.3603,
+        "positive_rate": 0.0849,
+        "readings": 53490,
+        "recordings": 70
+      },
+      "rule_baseline": {
+        "roc_auc": 0.6082,
+        "roc_auc_before_it_starts": 0.5769,
+        "roc_auc_inside_one_recording": 0.5695,
+        "average_precision": 0.1533,
+        "positive_rate": 0.0849,
+        "readings": 53490,
+        "recordings": 70
+      }
+    }
+  },
+  "calibration_on_unseen_simulator_runs": [
+    {
+      "said": 0.008,
+      "happened": 0.01,
+      "readings": 25885
+    },
+    {
+      "said": 0.103,
+      "happened": 0.098,
+      "readings": 21322
+    },
+    {
+      "said": 0.262,
+      "happened": 0.265,
+      "readings": 4346
+    },
+    {
+      "said": 0.454,
+      "happened": 0.543,
+      "readings": 1891
+    },
+    {
+      "said": 0.642,
+      "happened": 0.435,
+      "readings": 46
+    }
+  ],
+  "feature_importance_gain": {
+    "spread_ratio": 8031.5,
+    "depth_ratio": 36584.2,
+    "bid_depth_ratio": 3264.2,
+    "ask_depth_ratio": 2148.1,
+    "depth_change_1s": 728.5,
+    "depth_change_5s": 75.9,
+    "spread_change_5s": 17.3,
+    "imbalance": 8949.6,
+    "top_imbalance": 360.5,
+    "vol_ratio": 410.9,
+    "flow_pressure": 481.2,
+    "recent_stress": 130811.6,
+    "max_spread_ratio_10s": 5743.3,
+    "min_depth_ratio_10s": 10598.6,
+    "since_stress": 135555.4,
+    "depth_change_30s": 566.6,
+    "max_spread_ratio_60s": 8933.8,
+    "min_depth_ratio_60s": 9306.9,
+    "stress_300s": 112076.2,
+    "stress_900s": 74771.9,
+    "spread_ratio_60s": 276.3,
+    "spread_ratio_900s": 1552.4,
+    "depth_ratio_60s": 1074.3,
+    "depth_ratio_900s": 7050.3,
+    "minute_vs_normal": 7124.0,
+    "spread_p95_300s": 80716.6,
+    "depth_p05_300s": 72994.4,
+    "vol_ratio_300s": 1313.5,
+    "near_share": 91907.4,
+    "span_ratio": 2320.5,
+    "depth_dist_ratio": 4122.8,
+    "depth_volatility_10s": 1615.4,
+    "spread_vol_10s": 1456.1,
+    "abs_flow_30s": 3459.3
+  }
+}

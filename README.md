@@ -112,9 +112,21 @@ override the universe. Use `--samples 60` for a bounded check. Data is appended
 to ignored JSONL files under `backend/data/liquidity_depth/`.
 
 The recorder only calls Upstox's full-market-quote GET endpoint. It does not
-place, modify, or cancel orders. Recorded data does not enable the trained
-liquidity predictor until a future-shock label definition and out-of-time model
-evaluation pass are completed.
+place, modify, or cancel orders.
+
+## Liquidity Stress Model
+
+The runtime model (`backend/models/candidates/liquidity_stress_model.pkl`) learns from
+recorded NSE books, LOBSTER NASDAQ books and simulator runs. To rebuild it:
+
+```bash
+python backend/scripts/train_stress_model.py --lobster LOBSTER_DIR --nse backend/data/liquidity_depth --cache CACHE_DIR
+```
+
+A shock means the spread stays at 2.5 times its five-minute median, or visible depth at
+40% of it, for three seconds in a row. `liquidity_stress_model_report.json` holds the
+scores on later days, unseen stocks and fresh simulator runs. The older snapshot pipeline
+below is separate and does not replace the runtime model.
 
 After collecting at least ten full market sessions, build and evaluate a
 candidate:

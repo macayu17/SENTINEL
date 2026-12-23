@@ -7,7 +7,7 @@ import pickle
 import os
 import numpy as np
 from .features import FeatureExtractor
-from .liquidity_features import LiquidityFeatureTracker, observation_from_state
+from .liquidity_features import SHOCK_DEPTH, SHOCK_SPREAD, LiquidityFeatureTracker, observation_from_state
 from ..utils.logger import get_logger
 
 logger = get_logger("liquidity_shock")
@@ -27,6 +27,9 @@ WARNING_LEVELS = {
     "warning": 40,
 }
 BASELINE_WINDOW = 60
+SHOCK_STARTS_AFTER = 3   # seconds past the limit in a row, as in the training label
+SHOCK_ENDS_AFTER = 10    # calm seconds in a row
+EXTREME = 2.0            # this far past the limit counts at once
 MIN_BASELINE_OBSERVATIONS = 10
 
 
@@ -51,7 +54,7 @@ class LiquidityShockPredictor:
         self.model_metadata: Dict[str, Any] = {}
         self._model_path = model_path or os.path.join(
             os.path.dirname(__file__), "..", "..", "models", "candidates",
-            "lobster_nasdaq_liquidity_model.pkl",
+            "liquidity_stress_model.pkl",
         )
 
         # Try to load existing model
@@ -76,6 +79,9 @@ class LiquidityShockPredictor:
         )
         self._tracker = LiquidityFeatureTracker()
         self._observed = 0
+        self._past_limit = 0
+        self._calm = 0
+        self._shock_under_way = False
 
     def predict(self, market_state: Dict) -> Dict:
         """
@@ -87,18 +93,17 @@ class LiquidityShockPredictor:
         timestamp = market_state.get("current_time", 0.0)
 
         if self.model is not None:
-            if self.model_metadata.get("artifact_type") == "lobster_nasdaq_liquidity_shock":
+            if self.model_metadata.get("artifact_type") == "liquidity_stress":
                 # Same tracker the model was trained with, fed once per simulated second.
                 features, _ = self._tracker.update(observation_from_state(market_state))
                 names = self.model_metadata["feature_names"]
                 X = np.array([[features[f] for f in names]], dtype=np.float64)
-                method = "lobster_nasdaq_model"
-                market = "NASDAQ"
+                method = "order_book_model"
+                self._watch_for_shock(features)
             else:
                 features = self.feature_extractor.extract_liquidity_features(market_state)
                 X = np.array([[features[f] for f in FEATURE_NAMES]], dtype=np.float32)
                 method = "trained_model"
-                market = None
             stress_score = self._score(X)
             self._observed += 1
             if self._observed <= self.warmup_observations:
@@ -108,8 +113,8 @@ class LiquidityShockPredictor:
                 "method": method,
                 "horizon_seconds": 60,
             }
-            if market:
-                result["market"] = market
+            if self._shock_under_way and method != "calibrating":
+                stress_score = 1.0  # already happening: a fact, not a forecast
         else:
             features, stress_score, method = self._adaptive_diagnostic(market_state)
             result = {"method": method, "horizon_seconds": 0}
@@ -125,6 +130,17 @@ class LiquidityShockPredictor:
             "timestamp": timestamp,
         })
         return result
+
+    def _watch_for_shock(self, features: Dict[str, float]) -> None:
+        severity = max(features["spread_ratio"] / SHOCK_SPREAD, SHOCK_DEPTH / max(features["depth_ratio"], 1e-6))
+        if severity >= 1:
+            self._past_limit, self._calm = self._past_limit + 1, 0
+        else:
+            self._past_limit, self._calm = 0, self._calm + 1
+        if self._past_limit >= SHOCK_STARTS_AFTER or severity >= EXTREME:
+            self._shock_under_way = True
+        elif self._calm >= SHOCK_ENDS_AFTER:
+            self._shock_under_way = False
 
     def _score(self, X: np.ndarray) -> float:
         """Model probability, through the artifact's isotonic calibration when it has one."""

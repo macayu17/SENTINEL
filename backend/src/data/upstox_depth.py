@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from array import array
+from collections import defaultdict
 from datetime import datetime, timezone
+import gzip
 import json
 import math
 import os
@@ -10,7 +13,9 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 import httpx
+import numpy as np
 
+from ..prediction.liquidity_features import BookObservation
 from ..utils.config import _reload_environment_values
 
 
@@ -243,3 +248,57 @@ class UpstoxDepthRecorder:
             for record in records:
                 output.write(json.dumps(record, separators=(",", ":"), allow_nan=False) + "\n")
         return records
+
+
+def read_recording(path: Path) -> dict[str, np.ndarray]:
+    """One hour of recorded five-level books, per stock.
+
+    Columns: time (s), day volume, last price, 5 bid prices, 5 bid sizes, 5 ask prices, 5 ask sizes.
+    A recording that was cut off mid-write is read up to the cut.
+    """
+    books: dict[str, array] = defaultdict(lambda: array("d"))
+    try:
+        with gzip.open(path, "rb") as lines:
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                bids, asks = row["bids"], row["asks"]
+                if len(bids) == len(asks) == 5:
+                    books[row["symbol"]].extend([
+                        row["exchange_timestamp_ms"] / 1_000, row["volume"] or 0, row["last_price"] or 0,
+                        *(level["price"] for level in bids), *(level["quantity"] for level in bids),
+                        *(level["price"] for level in asks), *(level["quantity"] for level in asks),
+                    ])
+    except EOFError:
+        pass
+    return {symbol: np.frombuffer(values, dtype=float).reshape(-1, 23) for symbol, values in books.items()}
+
+
+def second_by_second(rows: np.ndarray) -> list[BookObservation]:
+    """The book as it stood at every second, in the form the liquidity model reads."""
+    rows = rows[np.argsort(rows[:, 0], kind="stable")]
+    rows = rows[(rows[:, 3] > 0) & (rows[:, 13] > rows[:, 3])]  # drop empty and crossed books
+    if not len(rows):
+        return []
+    seconds = np.arange(np.ceil(rows[0, 0]), np.floor(rows[-1, 0]) + 1)
+    latest = np.searchsorted(rows[:, 0], seconds, side="right") - 1
+    ten_ago = np.searchsorted(rows[:, 0], seconds - 10, side="right") - 1
+
+    # The feed has no trade side: a trade above the previous mid was a buyer, below it a seller.
+    traded = np.maximum(np.diff(rows[:, 1], prepend=rows[0, 1]), 0)
+    previous_mid = (np.r_[rows[0, 3], rows[:-1, 3]] + np.r_[rows[0, 13], rows[:-1, 13]]) / 2
+    signed = np.concatenate([[0.0], np.cumsum(np.sign(rows[:, 2] - previous_mid) * traded)])
+    flow = signed[latest + 1] - signed[ten_ago + 1]
+
+    observations = []
+    for book, signed_volume in zip(rows[latest].tolist(), flow.tolist()):
+        bids, asks = tuple(zip(book[3:8], book[8:13])), tuple(zip(book[13:18], book[18:23]))
+        observations.append(BookObservation(
+            mid=(bids[0][0] + asks[0][0]) / 2, spread=asks[0][0] - bids[0][0],
+            bid_depth=sum(book[8:13]), ask_depth=sum(book[18:23]),
+            top_bid_size=bids[0][1], top_ask_size=asks[0][1],
+            signed_volume_10s=signed_volume, bid_levels=bids, ask_levels=asks,
+        ))
+    return observations

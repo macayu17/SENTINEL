@@ -17,8 +17,7 @@ export interface LiquidityPrediction {
   warning_level: "safe" | "caution" | "warning" | "critical";
   features: Record<string, number>;
   timestamp: number;
-  method: "trained_model" | "lobster_nasdaq_model" | "adaptive_stress" | "calibrating";
-  market?: string;
+  method: "trained_model" | "order_book_model" | "adaptive_stress" | "calibrating";
   horizon_seconds: number;
 }
 

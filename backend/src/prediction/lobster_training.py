@@ -2,8 +2,9 @@
 
 Each trading day is resampled to a 1-second grid and fed through the same
 LiquidityFeatureTracker the live predictor uses. The label looks strictly
-forward: within the next `horizon` seconds, does the spread reach
-`spread_multiplier`x its baseline, or visible depth fall to `depth_floor` of it?
+forward: within the next `horizon` seconds, does the spread stay at
+`spread_multiplier`x normal, or visible depth at `depth_floor` of it, for
+`sustain` seconds in a row? One-second flickers are not shocks.
 """
 
 from __future__ import annotations
@@ -13,28 +14,12 @@ from pathlib import Path
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .liquidity_features import FEATURE_NAMES, BookObservation, LiquidityFeatureTracker
+from .liquidity_features import FEATURE_NAMES, SHOCK_DEPTH, SHOCK_SPREAD, BookObservation, LiquidityFeatureTracker
 
 OPEN_SECONDS, CLOSE_SECONDS = 34_200, 57_600   # 09:30 and 16:00, seconds after midnight
 PRICE_SCALE = 10_000                              # LOBSTER prices are dollars x 10,000
 FLOW_WINDOW = 10
 EXECUTION_TYPES = (4, 5)                          # visible and hidden executions
-
-
-def select_probability_threshold(probabilities: np.ndarray, labels: np.ndarray) -> float:
-    """The probability cut that maximises F1 on a validation set."""
-    best_threshold, best_f1 = 0.5, -1.0
-    for threshold in np.linspace(0.05, 0.95, 91):
-        predicted = probabilities >= threshold
-        tp = float(np.sum(predicted & (labels == 1)))
-        fp = float(np.sum(predicted & (labels == 0)))
-        fn = float(np.sum(~predicted & (labels == 1)))
-        precision = tp / max(1.0, tp + fp)
-        recall = tp / max(1.0, tp + fn)
-        f1 = 2 * precision * recall / max(1e-12, precision + recall)
-        if f1 > best_f1:
-            best_f1, best_threshold = f1, float(threshold)
-    return best_threshold
 
 
 def load_day(orderbook_path: Path, message_path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -80,8 +65,9 @@ def build_samples(
     observations: list[BookObservation],
     *,
     horizon: int = 60,
-    spread_multiplier: float = 2.5,
-    depth_floor: float = 0.4,
+    spread_multiplier: float = SHOCK_SPREAD,
+    depth_floor: float = SHOCK_DEPTH,
+    sustain: int = 3,
     warmup: int = 60,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Features from the past, labels from the next `horizon` observations. Returns (X, y)."""
@@ -98,8 +84,11 @@ def build_samples(
     n = len(observations) - horizon
     if n <= warmup:
         return np.empty((0, len(FEATURE_NAMES))), np.empty(0, dtype=np.int8)
-    future_spread = sliding_window_view(spread_bps[1:], horizon).max(axis=1)[:n]
-    future_depth = sliding_window_view(depth[1:], horizon).min(axis=1)[:n]
+    # The level held for `sustain` seconds, then the worst such stretch inside the horizon.
+    held_spread = sliding_window_view(spread_bps[1:], sustain).min(axis=1)
+    held_depth = sliding_window_view(depth[1:], sustain).max(axis=1)
+    future_spread = sliding_window_view(held_spread, horizon - sustain + 1).max(axis=1)[:n]
+    future_depth = sliding_window_view(held_depth, horizon - sustain + 1).min(axis=1)[:n]
     labels = (
         (future_spread >= spread_multiplier * np.asarray(base_spread[:n]))
         | (future_depth <= depth_floor * np.asarray(base_depth[:n]))

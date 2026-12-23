@@ -131,11 +131,11 @@ export default function Home() {
       <section className="bg-ink text-fg">
         <div className={`${band} !grid items-end gap-14`} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))' }}>
           <div className="flex flex-col gap-2">
-            <span className={`${display} text-[clamp(110px,16vw,180px)] leading-none`}>0.89</span>
-            <span className="max-w-[440px] text-xl text-[#b9b7b0]">how well the warning model sees a liquidity crunch coming a minute out, on NASDAQ stocks it never trained on (ROC-AUC, where 1.0 is perfect).</span>
+            <span className={`${display} text-[clamp(110px,16vw,180px)] leading-none`}>0.86</span>
+            <span className="max-w-[440px] text-xl text-[#b9b7b0]">how well the warning model sees a liquidity crunch coming a minute out, on NSE stocks and days it never trained on (ROC-AUC, where 1.0 is perfect).</span>
           </div>
           <div className="flex flex-col gap-3">
-            <p className="m-0 font-display text-[clamp(28px,3.5vw,40px)] font-bold leading-[1.05] tracking-[-0.03em]">trained on five full days of real NASDAQ order books.</p>
+            <p className="m-0 font-display text-[clamp(28px,3.5vw,40px)] font-bold leading-[1.05] tracking-[-0.03em]">trained on real NSE and NASDAQ order books.</p>
             <p className="m-0 font-display text-[clamp(28px,3.5vw,40px)] font-bold leading-[1.05] tracking-[-0.03em] text-[#b9b7b0]">presented at IEEE ICWITE 2026.</p>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import numpy as np
 
 from backend.src.prediction.liquidity_features import FEATURE_NAMES, BookObservation, LiquidityFeatureTracker
-from backend.src.prediction.lobster_training import build_samples, grid_observations, select_probability_threshold
+from backend.src.prediction.lobster_training import build_samples, grid_observations
 
 
 def _obs(spread=0.02, depth=1_000.0, mid=100.0, flow=0.0):
@@ -25,17 +25,55 @@ def test_features_are_scale_free():
         assert np.isclose(a[name], b[name]), name
 
 
-def test_long_memory_sees_an_unusually_tight_baseline():
-    """After 5 minutes at 4 bps, a minute at 2 bps is a tight baseline, not the new normal."""
+def test_normal_is_the_last_five_minutes():
+    """After 5 minutes at 4 bps, a minute at 2 bps is an unusually tight minute, not the new normal."""
     tracker = LiquidityFeatureTracker()
     for _ in range(300):
         tracker.update(_obs(spread=0.04))
     for _ in range(60):
         features, _ = tracker.update(_obs(spread=0.02))
-    assert np.isclose(features["spread_ratio"], 1.0)        # the 60 s baseline has adapted
-    assert features["spread_ratio_300s"] < 0.6              # the 5 min memory has not
-    assert features["baseline_vs_300s"] < 0.6
+    assert np.isclose(features["spread_ratio"], 0.5)
+    assert np.isclose(features["spread_ratio_60s"], 1.0)
+    assert np.isclose(features["minute_vs_normal"], 0.5)
     assert np.isclose(features["near_share"], 0.3)          # 3 of 10 equal levels per side
+
+
+def test_an_unusual_start_does_not_leave_the_market_in_shock_forever():
+    """Seen on real NSE books: one tight quote at the start read as a 34 minute shock."""
+    tracker = LiquidityFeatureTracker()
+    tracker.update(_obs(spread=0.01))
+    for _ in range(400):
+        features, _ = tracker.update(_obs(spread=0.04))
+    assert np.isclose(features["spread_ratio"], 1.0)
+    assert features["recent_stress"] == 0
+
+
+def test_a_two_minute_shock_does_not_become_normal():
+    tracker = LiquidityFeatureTracker()
+    for _ in range(300):
+        tracker.update(_obs())
+    for _ in range(120):
+        features, _ = tracker.update(_obs(spread=0.08, depth=300.0))
+    assert np.isclose(features["spread_ratio"], 4.0) and np.isclose(features["depth_ratio"], 0.3)
+
+
+def test_the_worst_moments_of_the_last_five_minutes_are_remembered():
+    """A book that keeps thinning for a few seconds is fragile, even when it looks normal right now."""
+    steady, fragile = LiquidityFeatureTracker(), LiquidityFeatureTracker()
+    for second in range(300):
+        a, _ = steady.update(_obs())
+        b, _ = fragile.update(_obs(spread=0.06, depth=500.0) if second % 10 == 0 else _obs())
+    assert np.isclose(a["spread_p95_300s"], 1.0) and np.isclose(a["depth_p05_300s"], 1.0)
+    assert np.isclose(b["spread_p95_300s"], 3.0) and np.isclose(b["depth_p05_300s"], 0.5)
+    assert np.isclose(b["spread_ratio"], 1.0)
+
+
+def test_a_flicker_is_not_a_shock():
+    calm = [_obs() for _ in range(200)]
+    for seconds, expected in ((1, 0), (2, 0), (3, 1)):
+        book = calm[:150] + [_obs(spread=0.08)] * seconds + calm[150 + seconds:]
+        _, y = build_samples(book, horizon=60, warmup=60)
+        assert y[100 - 60] == expected, seconds
 
 
 def test_labels_look_forward_and_features_never_see_the_future():
@@ -62,8 +100,3 @@ def test_grid_takes_aggressor_side_from_executions():
     assert obs[1].signed_volume_10s == 300        # 09:30:02, buyer-initiated
     assert np.isclose(obs[1].mid, 100.0) and np.isclose(obs[1].spread, 0.02)
     assert obs[1].ask_depth == 200 and obs[1].top_bid_size == 400
-
-
-def test_threshold_selection_prefers_the_validation_f1_boundary():
-    threshold = select_probability_threshold(np.asarray([0.05, 0.20, 0.65, 0.90]), np.asarray([0, 0, 1, 1]))
-    assert 0.20 <= threshold <= 0.65

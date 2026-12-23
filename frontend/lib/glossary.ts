@@ -18,8 +18,8 @@ const beyond = (limit: number) => (v: number) => Math.abs(v) > limit;
 
 /** Inputs to the liquidity-stress model (and the fallback detector). */
 export const FEATURE_GLOSSARY: Record<string, GlossaryEntry> = {
-  spread_ratio: { name: 'Spread vs normal', alarm: above(1.5), info: 'The gap between the best buy and best sell price, divided by its usual size over the last minute. 1.00 is normal; 2.00 means the gap has doubled, so trading right now costs twice as much.' },
-  depth_ratio: { name: 'Depth vs normal', alarm: below(0.6), info: 'How many shares are waiting to be traded in the book, compared with the usual amount over the last minute. 1.00 is normal; 0.50 means half the usual liquidity has gone.' },
+  spread_ratio: { name: 'Spread vs normal', alarm: above(1.5), info: 'The gap between the best buy and best sell price, divided by its usual size over the last five minutes. 1.00 is normal; 2.00 means the gap has doubled, so trading right now costs twice as much.' },
+  depth_ratio: { name: 'Depth vs normal', alarm: below(0.6), info: 'How many shares are waiting to be traded in the book, compared with the usual amount over the last five minutes. 1.00 is normal; 0.50 means half the usual liquidity has gone.' },
   bid_depth_ratio: { name: 'Buy-side depth vs normal', alarm: below(0.6), info: 'Same as depth vs normal, for buy orders only. A low value means few buyers are waiting, so sellers will push the price down easily.' },
   ask_depth_ratio: { name: 'Sell-side depth vs normal', alarm: below(0.6), info: 'Same as depth vs normal, for sell orders only. A low value means few sellers are waiting, so buyers will push the price up easily.' },
   depth_change_1s: { name: 'Depth change, 1 s', alarm: below(0.7), info: 'Depth now divided by depth one second ago. Below 1.00 means orders are disappearing; a sudden drop is often the first sign of a crunch.' },
@@ -38,11 +38,13 @@ export const FEATURE_GLOSSARY: Record<string, GlossaryEntry> = {
   min_depth_ratio_60s: { name: 'Thinnest depth, 60 s', alarm: below(0.4), info: 'The lowest "depth vs normal" reading over the last minute.' },
   stress_300s: { name: 'Stress in last 5 min', alarm: above(0.1), info: 'Share of the last five minutes spent in a stressed state. A market that has been stressed recently is more likely to be stressed again.' },
   stress_900s: { name: 'Stress in last 15 min', alarm: above(0.1), info: 'Share of the last fifteen minutes spent in a stressed state. The long-memory version of the line above.' },
-  spread_ratio_300s: { name: 'Spread vs 5-min normal', alarm: above(1.5), info: 'Spread now compared with its typical size over the last five minutes, a slower and steadier baseline than the one-minute one.' },
+  spread_ratio_60s: { name: 'Spread vs last minute', alarm: above(2), info: 'Spread now compared with its typical size over the last minute only, a faster yardstick than the five-minute normal.' },
   spread_ratio_900s: { name: 'Spread vs 15-min normal', alarm: above(1.5), info: 'Spread now compared with its typical size over the last fifteen minutes.' },
-  depth_ratio_300s: { name: 'Depth vs 5-min normal', alarm: below(0.6), info: 'Depth now compared with its typical level over the last five minutes.' },
+  depth_ratio_60s: { name: 'Depth vs last minute', alarm: below(0.5), info: 'Depth now compared with its typical level over the last minute only.' },
   depth_ratio_900s: { name: 'Depth vs 15-min normal', alarm: below(0.6), info: 'Depth now compared with its typical level over the last fifteen minutes.' },
-  baseline_vs_300s: { name: 'Calm vs 5-min normal', alarm: below(0.6), info: 'The one-minute "normal" spread divided by the five-minute one. Below 1.00 means the last minute was unusually calm, so even a return to an ordinary spread will look like a jump against the short baseline.' },
+  minute_vs_normal: { name: 'Last minute vs normal', alarm: above(1.5), info: 'The typical spread of the last minute divided by the five-minute normal. Above 1.00 means trading has been getting more expensive.' },
+  spread_p95_300s: { name: 'Widest moments, 5 min', alarm: above(2.5), info: 'How wide the spread was in its widest 5% of the last five minutes, compared with normal. A market that keeps opening gaps is fragile, even when it looks fine this second.' },
+  depth_p05_300s: { name: 'Thinnest moments, 5 min', alarm: below(0.4), info: 'How much depth was left in the thinnest 5% of the last five minutes, compared with normal. Low means the book keeps emptying out.' },
   vol_ratio_300s: { name: 'Volatility vs 5-min normal', alarm: above(2), info: 'Price jumpiness over the last 10 seconds compared with the last five minutes.' },
   near_share: { name: 'Depth near the best price', alarm: below(0.15), info: 'Share of all visible orders that sit in the three best price levels on each side. Low means the liquidity is parked far from the current price, so a trade moves the price a lot before it finds it.' },
   span_ratio: { name: 'Book width vs normal', alarm: above(1.5), info: 'Distance from the lowest to the highest of the 10 visible price levels, compared with the last minute. A wider book means the same number of orders is spread thinner across prices.' },
@@ -60,7 +62,7 @@ export const FEATURE_GLOSSARY: Record<string, GlossaryEntry> = {
 /** Every other labelled number on the dashboard. */
 export const TERM_GLOSSARY: Record<string, string> = {
   // Liquidity stress
-  'Stress score': 'The model\'s probability (0 to 1) that within the next 60 seconds the spread will reach 2.5× normal or the depth will fall to 40% of normal. It is computed every simulated second.',
+  'Stress score': 'The model\'s probability (0 to 1) that within the next 60 seconds the spread will reach 2.5× normal, or the depth fall to 40% of normal, and stay there for at least 3 seconds. While a shock is already under way it reads 1.00. It is computed every simulated second.',
   Health: 'One minus the stress score. 1.00 is perfectly healthy, 0 is a crunch in progress.',
   'Warning level': 'The stress score in bands: safe below 0.20, caution 0.20–0.40, warning 0.40–0.60, critical above 0.60.',
   // NSE forecast

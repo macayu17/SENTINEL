@@ -67,9 +67,9 @@ const PHASES = [
 ];
 
 const FEATURE_GROUPS: Array<[string, string, string[]]> = [
-  ['Right now', 'The state of the book this second, mostly against its normal over the last minute.', ['spread_ratio', 'depth_ratio', 'bid_depth_ratio', 'ask_depth_ratio', 'depth_change_1s', 'depth_change_5s', 'spread_change_5s', 'imbalance', 'top_imbalance', 'vol_ratio', 'flow_pressure']],
+  ['Right now', 'The state of the book this second, mostly against its normal over the last five minutes.', ['spread_ratio', 'depth_ratio', 'bid_depth_ratio', 'ask_depth_ratio', 'depth_change_1s', 'depth_change_5s', 'spread_change_5s', 'imbalance', 'top_imbalance', 'vol_ratio', 'flow_pressure']],
   ['Recent memory', 'What happened over the last minute or so: stress tends to come in clusters.', ['recent_stress', 'max_spread_ratio_10s', 'min_depth_ratio_10s', 'since_stress', 'depth_change_30s', 'max_spread_ratio_60s', 'min_depth_ratio_60s']],
-  ['Long memory', 'The same ideas over 5 and 15 minutes, so the model knows when the last minute was unusually calm or busy.', ['stress_300s', 'stress_900s', 'spread_ratio_300s', 'spread_ratio_900s', 'depth_ratio_300s', 'depth_ratio_900s', 'baseline_vs_300s', 'vol_ratio_300s']],
+  ['Other time spans', 'The same ideas over 1, 5 and 15 minutes, including the worst moments of the last five. A book that keeps thinning out is fragile, even when it looks fine right now.', ['spread_p95_300s', 'depth_p05_300s', 'stress_300s', 'stress_900s', 'minute_vs_normal', 'spread_ratio_60s', 'spread_ratio_900s', 'depth_ratio_60s', 'depth_ratio_900s', 'vol_ratio_300s']],
   ['Book shape', 'Where the waiting orders sit across all 10 levels, not just how many there are.', ['near_share', 'span_ratio', 'depth_dist_ratio']],
   ['Activity', 'How restless the book and the trading are.', ['depth_volatility_10s', 'spread_vol_10s', 'abs_flow_30s']],
 ];
@@ -114,7 +114,7 @@ const EXPERIMENTS = [
 const FAQ: Array<[string, ReactNode]> = [
   ['The dashboard is empty or says it is waiting.', <>The page needs the backend running and a session started. Start one from <Link href="/start">the start page</Link>. If you run locally, check the backend is on port 8000 (or whatever <code>NEXT_PUBLIC_API_URL</code> points to).</>],
   ['The stress panel says it is learning what is normal.', <>It is learning what is normal. Each run needs one simulated minute of history, about six seconds at 1×, before the model starts scoring, because it was trained with at least that much. A warning before then would be a guess.</>],
-  ['Why is there a warning when the price looks calm?', <>The warning is about liquidity, not price. The price can sit still while the waiting orders thin out. Also, after an unusually quiet minute, even a return to normal spreads can count as a jump; the model knows this and raises caution early.</>],
+  ['Why is there a warning when the price looks calm?', <>The warning is about liquidity, not price. The price can sit still while the waiting orders thin out. The model also remembers the worst moments of the last five minutes, so a book that keeps thinning out raises caution early.</>],
   ['Why do almost all bots lose money?', <>Trading costs money: every time a bot crosses the spread it pays it, plus a small fee. The ones that know something (informed traders) usually come out ahead. Market makers earn the spread and a small rebate, and HFTs earn a sliver per share from speed. Both win on most days, not every day: they compete with other firms, and better-informed traders take some of it back. Real firms look steadier than this because they spread the same small edge over thousands of stocks.</>],
   ['Can I trust the profit numbers?', <>Only as a comparison between bots in this simulation. It is one synthetic run; nothing here says a strategy would make money in a real market.</>],
   ['Docker says the port is in use.', <>Another app holds port 3000 or 8000. Stop it, or run the backend with <code>--port 8765</code> and start the frontend with <code>NEXT_PUBLIC_API_URL=http://127.0.0.1:8765</code> and <code>NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8765</code>.</>],
@@ -133,7 +133,7 @@ const GLOSSARY = [
   ['Inventory', 'The shares a trader currently holds. Market makers try to keep it near zero.'],
   ['Latency', 'How long an order takes to reach the exchange. 1 μs (a millionth of a second) for co-located HFTs, milliseconds for retail.'],
   ['Liquidity', 'How easily you can trade without moving the price: lots of waiting orders and a narrow spread.'],
-  ['Liquidity shock', 'Here: the spread reaching 2.5 times its normal size, or depth falling to 40% of normal.'],
+  ['Liquidity shock', 'Here: the spread reaching 2.5 times its normal size, or depth falling to 40% of normal, for at least 3 seconds.'],
   ['Market maker', 'A trader that keeps orders on both sides of the book and earns the spread.'],
   ['Mid price', 'Halfway between the best bid and the best ask.'],
   ['P&L', 'Profit and loss. Realized is locked in by closing trades; unrealized is the value of open positions at the current price.'],
@@ -313,20 +313,20 @@ npm run dev        # then open http://localhost:3000`}</pre>
               </table>
             </div>
             <h3 className={h3}>How realistic is it?</h3>
-            <p className={prose}>It was tuned against five real NASDAQ trading days (see chapter 7). In normal sessions the price moves about 17–21% a year (real large stocks: 13–20%), stays within about 25 bps of fair value, and the book hits the liquidity-shock condition 2.5–6% of the time (real: 0–13%). Short-term price moves have the &ldquo;fat tails&rdquo; real markets show. It is still a model: one stock, no real news, and bots instead of people.</p>
+            <p className={prose}>It was tuned against five real NASDAQ trading days (see chapter 7). In normal sessions the price moves about 17–21% a year (real large stocks: 13–20%) and stays within about 25 bps of fair value. Short-term price moves have the &ldquo;fat tails&rdquo; real markets show. It is still a model: one stock, no real news, and bots instead of people.</p>
             <p className={note}>A fixed seed reproduces a run exactly: same seed, same settings, same result.</p>
           </Section>
 
           <Section id="signals" n={7} title="The warning signals">
             <h3 className={h3}>Liquidity stress: what it predicts</h3>
-            <p className={prose}>The stress score is a probability between 0 and 1: how likely it is that <strong>within the next 60 seconds</strong> the spread reaches 2.5 times its normal size, or the waiting orders fall to 40% of normal. &ldquo;Normal&rdquo; means the typical level over the last calm minute. Health is simply 1 minus stress.</p>
+            <p className={prose}>The stress score is a probability between 0 and 1: how likely it is that <strong>within the next 60 seconds</strong> the spread reaches 2.5 times its normal size, or the waiting orders fall to 40% of normal, and stays there for at least 3 seconds. &ldquo;Normal&rdquo; means the typical level over the last five minutes. While a shock is already under way the score reads 1.00, until the book has been calm for 10 seconds. Health is simply 1 minus stress.</p>
             <div className="grid max-w-[760px] gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
               {BANDS.map(([level, range, meaning, tone]) => (
                 <div key={level} className={`flex flex-col gap-1 rounded-[10px] px-3 py-2.5 ${tone}`}><strong>{level}</strong><span className="text-[13px] opacity-80">{range}</span><span className="text-[13px]">{meaning}</span></div>
               ))}
             </div>
             <h3 className={h3}>What the model reads</h3>
-            <p className={prose}>Every second the model reads 32 numbers about the book. Most are written as <em>today versus normal</em>, so 1.00 means normal; that way the same model works for a $100 simulated stock and a $580 real one. They fall into five groups:</p>
+            <p className={prose}>Every second the model reads 34 numbers about the book. Most are written as <em>today versus normal</em>, so 1.00 means normal; that way the same model works for a $100 simulated stock and a $580 real one. They fall into five groups:</p>
             <div className="flex flex-col gap-3">
               {FEATURE_GROUPS.map(([group, about, keys]) => (
                 <details key={group} className="rounded-xl bg-paper-2 px-4 py-3">
@@ -344,20 +344,21 @@ npm run dev        # then open http://localhost:3000`}</pre>
               ))}
             </div>
             <h3 className={h3}>How the model was built</h3>
-            <p className={prose}>It learned from <strong>real market data</strong>: five full trading days of NASDAQ order books from LOBSTER (Apple, Amazon, Google, Intel and Microsoft, 21 June 2012), replayed one second at a time, plus 28 simulated sessions given a quarter of the weight. The model is LightGBM, a fast &ldquo;gradient-boosted trees&rdquo; method that combines thousands of small yes/no rules; here it is kept deliberately small (7 leaves per tree, 2,000 trees) so it generalises instead of memorising. Its raw scores are then calibrated, so that a reading of 0.30 really does mean about a 30% chance. The live dashboard computes the inputs with exactly the same code used in training.</p>
+            <p className={prose}>It learned from <strong>real order books</strong>, read one second at a time: 120 NSE stocks recorded live on 14, 17 and 18 August 2026 (about 216 stock-hours), and five NASDAQ stocks over the full day of 21 June 2012 (LOBSTER data). To that we added 112 simulated sessions, so it also knows these bots. NSE, NASDAQ and the simulator each carry a third of the weight. The model is LightGBM, a fast &ldquo;gradient-boosted trees&rdquo; method that combines many small yes/no rules; here it is kept deliberately small (15 leaves per tree, 250 trees) so it generalises instead of memorising. Its raw scores are then calibrated on simulated sessions it had not seen, so that a reading of 0.30 really does mean about a 30% chance. The live dashboard computes the inputs with exactly the same code used in training.</p>
             <h3 className={h3}>How good is it?</h3>
-            <p className={prose}>To test it honestly, each stock was scored by a version of the model that never saw that stock. The score used is <strong>ROC-AUC</strong>: if you pick one moment just before a real crunch and one calm moment at random, it is the chance the model rated the crunch moment as riskier. 0.5 is a coin flip and 1.0 is perfect.</p>
+            <p className={prose}>Every score below is on data the model never trained on: later NSE recordings (25 August to 10 September 2026), 40 NSE stocks left out completely, each NASDAQ stock scored by a version trained without it, and fresh simulated sessions. The score used is <strong>ROC-AUC</strong>: if you pick one moment just before a real crunch and one calm moment at random, it is the chance the model rated the crunch moment as riskier. 0.5 is a coin flip and 1.0 is perfect.</p>
             <div className="overflow-x-auto rounded-xl bg-paper-2">
               <table className="w-full min-w-[520px] border-collapse text-sm">
-                <thead><tr className="text-left text-xs text-paper-muted"><th scope="col" className="px-3.5 py-2.5 font-medium">Tested on</th><th scope="col" className="p-2.5 text-right font-medium">ROC-AUC</th><th scope="col" className="px-3.5 py-2.5 text-right font-medium">Average precision</th></tr></thead>
+                <thead><tr className="text-left text-xs text-paper-muted"><th scope="col" className="px-3.5 py-2.5 font-medium">Tested on</th><th scope="col" className="p-2.5 text-right font-medium">Model</th><th scope="col" className="p-2.5 text-right font-medium">Model, before the shock starts</th><th scope="col" className="px-3.5 py-2.5 text-right font-medium">Simple rule</th></tr></thead>
                 <tbody>
-                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">Real stocks it never saw (average)</td><td className="px-2.5 py-2 text-right font-semibold">0.89</td><td className="px-3.5 py-2 text-right font-semibold">0.61</td></tr>
-                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">Simple rule: only today&apos;s spread and depth</td><td className="px-2.5 py-2 text-right">0.70</td><td className="px-3.5 py-2 text-right">0.36</td></tr>
-                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">Simulated sessions it never saw</td><td className="px-2.5 py-2 text-right">0.77</td><td className="px-3.5 py-2 text-right">0.55</td></tr>
+                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">NSE stocks it never saw, on later days</td><td className="px-2.5 py-2 text-right font-semibold">0.86</td><td className="px-2.5 py-2 text-right">0.80</td><td className="px-3.5 py-2 text-right">0.76</td></tr>
+                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">NSE stocks it knows, on later days</td><td className="px-2.5 py-2 text-right font-semibold">0.85</td><td className="px-2.5 py-2 text-right">0.81</td><td className="px-3.5 py-2 text-right">0.72</td></tr>
+                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">NASDAQ stocks it never saw (average of five)</td><td className="px-2.5 py-2 text-right font-semibold">0.90</td><td className="px-2.5 py-2 text-right">0.89</td><td className="px-3.5 py-2 text-right">0.74</td></tr>
+                  <tr className="border-t border-paper-rule"><td className="px-3.5 py-2">Simulated sessions it never saw</td><td className="px-2.5 py-2 text-right font-semibold">0.85</td><td className="px-2.5 py-2 text-right">0.85</td><td className="px-3.5 py-2 text-right">0.61</td></tr>
                 </tbody>
               </table>
             </div>
-            <p className={prose}>Average precision measures how often a raised warning is right, weighted across all thresholds; higher is better, and it depends on how rare crunches are. Logistic regression, random forests, XGBoost, larger LightGBM models and ensembles were all tried and scored lower. One honest caveat: part of the gain comes from the 5 and 15 minute memory. After an unusually calm minute, even a return to normal spreads counts as a crunch under the definition above, and the model learns to expect it.</p>
+            <p className={prose}>&ldquo;Before the shock starts&rdquo; counts only moments when the book still looks calm, the hardest and most useful case. The simple rule looks only at the current spread and depth. One honest caveat: part of the score comes from telling fragile markets from solid ones. Within a single NSE recording the model scores 0.74 to 0.78, and within a single simulated session 0.64, because simulated shocks give little notice before they hit.</p>
             <p className={note}>Without the trained model file, the backend falls back to <code>adaptive_stress</code>: a simple comparison of the current book with its own recent history. It reports <code>calibrating</code> for the first few seconds.</p>
             <h3 className={h3}>The NSE forecast</h3>
             <p className={prose}>When you replay a day of one-minute NSE prices, a second model forecasts the real stock as the day unfolds. Every minute from 09:45 to 14:59 it gives the chance of a sharp move (0.5% or more) in the next 15 minutes, and the range the price should land in 8 times out of 10. It sees only prices up to that minute; the real ones then arrive and score it.</p>

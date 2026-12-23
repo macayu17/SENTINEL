@@ -15,8 +15,8 @@ from statistics import median
 import math
 
 FEATURE_NAMES = (
-    "spread_ratio",       # spread vs gated 60 s median
-    "depth_ratio",        # visible depth vs gated 60 s median
+    "spread_ratio",       # spread vs normal: its median over the last 5 min
+    "depth_ratio",        # visible depth vs normal
     "bid_depth_ratio",
     "ask_depth_ratio",
     "depth_change_1s",    # depth now / 1 s ago
@@ -30,17 +30,19 @@ FEATURE_NAMES = (
     "max_spread_ratio_10s",
     "min_depth_ratio_10s",
     "since_stress",       # seconds since the last shock state, / 300, capped at 1
-    # Longer memory: is the 60 s baseline itself unusually tight or deep?
+    # Other memories: has the last minute been unusually tight or deep?
     "depth_change_30s",
     "max_spread_ratio_60s",
     "min_depth_ratio_60s",
     "stress_300s",
     "stress_900s",
-    "spread_ratio_300s",  # spread vs its 5 min median
+    "spread_ratio_60s",   # spread vs its 1 min median
     "spread_ratio_900s",
-    "depth_ratio_300s",
+    "depth_ratio_60s",
     "depth_ratio_900s",
-    "baseline_vs_300s",   # the 60 s spread baseline vs the 5 min median spread
+    "minute_vs_normal",   # the 1 min median spread vs the 5 min one
+    "spread_p95_300s",    # the widest 5% of the last 5 min, vs normal
+    "depth_p05_300s",     # the thinnest 5% of the last 5 min, vs normal
     "vol_ratio_300s",     # 10 s return std vs the 5 min one
     # Book shape (10 levels)
     "near_share",         # share of visible depth in the top 3 levels per side
@@ -53,10 +55,11 @@ FEATURE_NAMES = (
 )
 STRESS_MEMORY_SECONDS = 300
 
-BASELINE_SECONDS = 60
-# A stressed observation is kept out of the baseline, so a shock cannot become "normal".
-BASELINE_SPREAD_CEILING = 2.5
-BASELINE_DEPTH_FLOOR = 0.4
+# "Normal" is the median of the last five minutes, stressed seconds included. A shock shorter
+# than half of that cannot move it, and a lasting change does become the new normal.
+NORMAL_SECONDS = 300
+SHOCK_SPREAD = 2.5
+SHOCK_DEPTH = 0.4
 
 
 @dataclass(frozen=True)
@@ -106,24 +109,24 @@ def _book_shape(obs: BookObservation, mid: float, depth: float) -> tuple[float, 
 class LiquidityFeatureTracker:
     """Feed one observation per second; returns the feature dict and the baseline used."""
 
-    def __init__(self, baseline_seconds: int = BASELINE_SECONDS) -> None:
-        self._baseline: deque[tuple[float, float, float, float]] = deque(maxlen=baseline_seconds)
+    def __init__(self) -> None:
+        self._baseline: deque[tuple[float, float, float, float]] = deque(maxlen=NORMAL_SECONDS)
         self._history: deque[tuple[float, float, float]] = deque(maxlen=6)  # (spread_bps, depth, mid)
         self._returns: deque[float] = deque(maxlen=10)
-        self._vols: deque[float] = deque(maxlen=baseline_seconds)
-        self._stressed: deque[bool] = deque(maxlen=baseline_seconds)
+        self._vols: deque[float] = deque(maxlen=60)
+        self._stressed: deque[bool] = deque(maxlen=60)
         self._recent: deque[tuple[float, float]] = deque(maxlen=10)  # (spread_ratio, depth_ratio)
         self._since_stress = STRESS_MEMORY_SECONDS
         self._depths: deque[float] = deque(maxlen=31)          # depth, last 31 s (30 s change)
         self._recent60: deque[tuple[float, float]] = deque(maxlen=60)
         self._stress900: deque[bool] = deque(maxlen=900)
-        self._spreads300: deque[float] = deque(maxlen=300)     # past spread_bps
+        self._spreads60: deque[float] = deque(maxlen=60)       # past spread_bps
         self._spreads900: deque[float] = deque(maxlen=900)
-        self._depths300: deque[float] = deque(maxlen=300)
+        self._depths60: deque[float] = deque(maxlen=60)
         self._depths900: deque[float] = deque(maxlen=900)
         self._returns300: deque[float] = deque(maxlen=300)     # past log returns
-        self._spans: deque[float] = deque(maxlen=baseline_seconds)
-        self._dists: deque[float] = deque(maxlen=baseline_seconds)
+        self._spans: deque[float] = deque(maxlen=60)
+        self._dists: deque[float] = deque(maxlen=60)
         self._log_depth_diffs: deque[float] = deque(maxlen=10)
         self._spread_ratios: deque[float] = deque(maxlen=10)
         self._abs_flows: deque[float] = deque(maxlen=30)
@@ -165,7 +168,7 @@ class LiquidityFeatureTracker:
             "flow_pressure": obs.signed_volume_10s / depth,
         }
 
-        calm = features["spread_ratio"] <= BASELINE_SPREAD_CEILING and features["depth_ratio"] >= BASELINE_DEPTH_FLOOR
+        calm = features["spread_ratio"] < SHOCK_SPREAD and features["depth_ratio"] > SHOCK_DEPTH
         self._stressed.append(not calm)
         self._recent.append((features["spread_ratio"], features["depth_ratio"]))
         self._since_stress = 0 if not calm else min(STRESS_MEMORY_SECONDS, self._since_stress + 1)
@@ -184,12 +187,16 @@ class LiquidityFeatureTracker:
         last300 = list(islice(reversed(self._stress900), 300))
         features["stress_300s"] = sum(last300) / len(last300)
         features["stress_900s"] = sum(self._stress900) / len(self._stress900)
-        long_spread = median(self._spreads300) if self._spreads300 else spread_bps
-        features["spread_ratio_300s"] = _past_ratio(spread_bps, self._spreads300)
+        minute_spread = median(self._spreads60) if self._spreads60 else spread_bps
+        features["spread_ratio_60s"] = _past_ratio(spread_bps, self._spreads60)
         features["spread_ratio_900s"] = _past_ratio(spread_bps, self._spreads900)
-        features["depth_ratio_300s"] = _past_ratio(depth, self._depths300)
+        features["depth_ratio_60s"] = _past_ratio(depth, self._depths60)
         features["depth_ratio_900s"] = _past_ratio(depth, self._depths900)
-        features["baseline_vs_300s"] = base_spread / max(long_spread, spread_floor)
+        features["minute_vs_normal"] = minute_spread / max(base_spread, spread_floor)
+        recent = [*self._baseline, current][-NORMAL_SECONDS:]
+        worst = min(len(recent) - 1, int(0.95 * len(recent)))
+        features["spread_p95_300s"] = _ratio(sorted(b[0] for b in recent)[worst], max(base_spread, spread_floor))
+        features["depth_p05_300s"] = _ratio(sorted(b[1] for b in recent)[int(0.05 * len(recent))], base_depth)
         long_vol = _std(self._returns300) if len(self._returns300) >= 10 else 0.0
         short_vol = _std(self._returns)
         features["vol_ratio_300s"] = short_vol / long_vol if long_vol > 0 else 1.0
@@ -209,13 +216,12 @@ class LiquidityFeatureTracker:
         features["spread_vol_10s"] = _std(self._spread_ratios)
         features["abs_flow_30s"] = sum(self._abs_flows) / len(self._abs_flows) / depth
 
-        if calm:
-            self._baseline.append(current)
+        self._baseline.append(current)
         self._history.append((spread_bps, depth, mid))
         self._vols.append(rv)
-        self._spreads300.append(spread_bps)
+        self._spreads60.append(spread_bps)
         self._spreads900.append(spread_bps)
-        self._depths300.append(depth)
+        self._depths60.append(depth)
         self._depths900.append(depth)
         if ret is not None:
             self._returns300.append(ret)
