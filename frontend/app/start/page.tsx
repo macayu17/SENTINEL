@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import AppHeader from '@/components/ui/AppHeader';
 import { Meter, Segmented, StatusDot, Switch } from '@/components/ui/primitives';
 import { api, type HistoricalDataset, type LatencyMode, type SandboxPreset, type SandboxScenario } from '@/lib/api-client';
-import { humanize, num } from '@/lib/format';
+import { dayLabel, humanize, num } from '@/lib/format';
 import { saveRunMeta } from '@/lib/run-meta';
 import { getApiBaseUrl } from '@/lib/runtime-config';
 import { useMarketStore } from '@/store/market-store';
@@ -26,6 +26,10 @@ const clamp = (value: number, fallback: number, min: number, max: number) =>
   Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 
 const total = (preset: SandboxPreset) => Object.values(preset.agents).reduce((sum, n) => sum + Math.max(0, n), 0);
+/** Slow enough to watch each 15-minute forecast come due: a trading day in about three minutes. */
+const REPLAY_SPEED = '0.2';
+const FULL_DAY_MINUTES = 345;
+
 const times = (value: number) => `${num(value, value % 1 ? 2 : 1)}×`;
 
 function Section({ id, title, aside, children }: { id: string; title: string; aside?: string; children: React.ReactNode }) {
@@ -48,6 +52,7 @@ export default function StartPage() {
   const [scenarios, setScenarios] = useState<SandboxScenario[]>([]);
   const [historicalDatasets, setHistoricalDatasets] = useState<HistoricalDataset[]>([]);
   const [historicalDatasetId, setHistoricalDatasetId] = useState('');
+  const [historicalDay, setHistoricalDay] = useState('');
   const [importing, setImporting] = useState(false);
   const [preset, setPreset] = useState('balanced');
   const [scenario, setScenario] = useState('normal');
@@ -91,6 +96,15 @@ export default function StartPage() {
     setOracle(presets[key].oracle);
   };
 
+  const dataset = historicalDatasets.find((item) => item.id === historicalDatasetId);
+
+  const pickDataset = (item: HistoricalDataset | undefined) => {
+    const days = item?.days ?? [];
+    setHistoricalDatasetId(item?.id ?? '');
+    setHistoricalDay((days.filter((day) => day.minutes >= FULL_DAY_MINUTES).at(-1) ?? days.at(-1))?.date ?? '');
+    setSpeed((current) => (days.length ? (current === '1' ? REPLAY_SPEED : current) : current === REPLAY_SPEED ? '1' : current));
+  };
+
   const launch = async () => {
     setLaunching(true);
     setError('');
@@ -105,6 +119,7 @@ export default function StartPage() {
         speed: clamp(Number(speed), 1, 0.1, 20),
         ...(seedValue !== undefined && Number.isFinite(seedValue) ? { seed: seedValue } : {}),
         ...(historicalDatasetId ? { historical_dataset_id: historicalDatasetId } : {}),
+        ...(historicalDay ? { historical_day: historicalDay } : {}),
       });
       // The create response also carries the seed the backend chose.
       const chosenSeed = (response as { seed?: number }).seed ?? seedValue ?? null;
@@ -121,9 +136,9 @@ export default function StartPage() {
   const importHistorical = async (file: File) => {
     setImporting(true); setImportError('');
     try {
-      const dataset = await api.importHistoricalCsv(file);
-      setHistoricalDatasets((current) => [...current, dataset]);
-      setHistoricalDatasetId(dataset.id);
+      const imported = await api.importHistoricalCsv(file);
+      setHistoricalDatasets((current) => [...current, imported]);
+      pickDataset(imported);
     } catch (caught) {
       setImportError(caught instanceof Error ? caught.message : 'Historical import failed.');
     } finally { setImporting(false); }
@@ -223,19 +238,28 @@ export default function StartPage() {
             </div>
           </Section>
           <Section id="historical" title="Replay real prices" aside="optional">
-            <p className="m-0 max-w-[70ch] text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first while the agents and your scenario trade around them.</p>
+            <p className="m-0 max-w-[70ch] text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first while the agents and your scenario trade around them. With one-minute prices, a model also forecasts the next 15 minutes as the day unfolds.</p>
             <div className="flex flex-wrap items-center gap-3">
               <label className="btn" aria-disabled={importing}>
                 {importing ? 'Importing…' : 'Choose CSV'}
                 <input className="sr-only" type="file" accept=".csv,text/csv" disabled={importing} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importHistorical(file); }} />
               </label>
-              {historicalDatasets.length > 0 && <select className="field !w-auto min-w-0 max-w-full flex-[1_1_260px]" value={historicalDatasetId} onChange={(e) => setHistoricalDatasetId(e.target.value)} aria-label="Historical dataset">
+              {historicalDatasets.length > 0 && <select className="field !w-auto min-w-0 max-w-full flex-[1_1_260px]" value={historicalDatasetId} onChange={(e) => pickDataset(historicalDatasets.find((item) => item.id === e.target.value))} aria-label="Historical dataset">
                 <option value="">Simulated prices (no replay)</option>
                 {historicalDatasets.map((item) => <option key={item.id} value={item.id}>{item.symbol} · {item.points} points · {item.filename}</option>)}
               </select>}
             </div>
             {importError && <p role="alert" className="m-0 text-[13px] text-alert-fg">{importError}</p>}
-            {historicalDatasetId && <p role="status" className="m-0 text-[13px] text-fg-2">This run replays the imported prices and ends with the last row.</p>}
+            {dataset && dataset.days.length > 0 && (
+              <label className="flex max-w-[260px] flex-col gap-1.5 text-xs text-fg-muted">Trading day
+                <select className="field" value={historicalDay} onChange={(e) => setHistoricalDay(e.target.value)}>
+                  {[...dataset.days].reverse().map((day) => <option key={day.date} value={day.date}>{dayLabel(day.date)}{day.minutes < FULL_DAY_MINUTES ? ' (part of the day)' : ''}</option>)}
+                </select>
+              </label>
+            )}
+            {dataset && <p role="status" className="m-0 max-w-[70ch] text-[13px] text-fg-2">{historicalDay
+              ? `This run replays ${dataset.symbol} on ${dayLabel(historicalDay)}, one real minute per step. The model may use earlier days in the file, never later prices. At ${REPLAY_SPEED}× a full day takes about three minutes.`
+              : 'This run replays the imported prices and ends with the last row.'}</p>}
           </Section>
         </div>
 
@@ -247,6 +271,7 @@ export default function StartPage() {
               ['Scenario', selectedScenario?.label ?? humanize(scenario)],
               ['Latency', humanize(latency)],
               ['Oracle', oracle ? 'On' : 'Off'],
+              ['Prices', dataset ? [dataset.symbol, historicalDay && dayLabel(historicalDay)].filter(Boolean).join(', ') : 'Simulated'],
               ['Seed', seed.trim() || 'Random'],
             ].map(([label, value]) => (
               <div key={label} className="contents"><dt className="text-fg-muted">{label}</dt><dd className="m-0 text-right font-semibold">{value}</dd></div>

@@ -31,6 +31,7 @@ export interface SandboxCreateRequest {
   scenario?: string;
   seed?: number;
   historical_dataset_id?: string;
+  historical_day?: string;
 }
 
 export interface HistoricalDataset {
@@ -41,6 +42,8 @@ export interface HistoricalDataset {
   start: string;
   end: string;
   initial_price: number;
+  /** Trading days a one-minute file can replay; empty for daily prices. */
+  days: Array<{ date: string; minutes: number }>;
 }
 
 export interface SimulationReportPoint {
@@ -70,6 +73,7 @@ export interface SimulationReport {
     latency_mode: string;
     informed_access: boolean;
     steps: number;
+    replay?: import('./market').Replay | null;
   };
   price_path: SimulationReportPoint[];
   order_flow: {
@@ -101,6 +105,7 @@ export interface SimulationReport {
   }>;
   warning_timeline: Array<Record<string, string | number | boolean | null | undefined>>;
   validation_metrics: Record<string, number>;
+  nse_forecast?: (import('./market').NseForecast['score'] & { horizon_minutes: number }) | null;
 }
 
 

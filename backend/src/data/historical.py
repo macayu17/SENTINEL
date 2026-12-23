@@ -6,7 +6,14 @@ import io
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from functools import cached_property
+from typing import Iterable, Optional
+
+import numpy as np
+
+OPEN_MINUTE = 9 * 60 + 15
+SESSION_MINUTES = 375  # 09:15 to 15:30
+MIN_SESSION_ROWS = 60
 
 
 @dataclass(frozen=True)
@@ -27,6 +34,32 @@ class HistoricalDataset:
 
     @property
     def end(self) -> str: return self.points[-1].timestamp
+
+    @cached_property
+    def sessions(self) -> tuple[list[str], np.ndarray]: return session_grid(self.points)
+
+
+def session_grid(points: Iterable[HistoricalPoint]) -> tuple[list[str], np.ndarray]:
+    """One row per trading day and one column per minute from 09:15.
+
+    A missing minute carries the last price; minutes after a day's last row stay NaN.
+    Returns no days when the timestamps are daily, not minute, data.
+    """
+    by_day: dict[str, dict[int, float]] = {}
+    for point in points:
+        day, _, clock = point.timestamp.partition("T")
+        minute = int(clock[:2]) * 60 + int(clock[3:5]) - OPEN_MINUTE
+        if 0 <= minute < SESSION_MINUTES:
+            by_day.setdefault(day, {})[minute] = point.price
+    days = sorted(day for day, prices in by_day.items() if len(prices) >= MIN_SESSION_ROWS)
+    grid = np.full((len(days), SESSION_MINUTES), np.nan)
+    for row, day in enumerate(days):
+        prices = by_day[day]
+        last = prices[min(prices)]
+        for minute in range(max(prices) + 1):
+            last = prices.get(minute, last)
+            grid[row, minute] = last
+    return days, grid
 
 
 def _number(value: str) -> Optional[float]:

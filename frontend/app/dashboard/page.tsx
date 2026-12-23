@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import ActivityPanel from '@/components/dashboard/ActivityPanel';
+import ForecastPanel from '@/components/dashboard/ForecastPanel';
 import FlowPanel from '@/components/dashboard/FlowPanel';
 import OrderBookPanel from '@/components/dashboard/OrderBookPanel';
 import StressPanel from '@/components/dashboard/StressPanel';
@@ -13,7 +14,7 @@ import { EmptyState, Panel, Segmented, Stat, StatGrid, StatusDot } from '@/compo
 import { TERM_GLOSSARY } from '@/lib/glossary';
 import { api } from '@/lib/api-client';
 import { estimatedVwap, flowBuckets, tapeCandles, tapeMedians, useSessionTape, warningWindows } from '@/lib/dashboard-data';
-import { TICK, bookStats, bps, humanize, int, num, pct, sessionClock, signed } from '@/lib/format';
+import { TICK, bookStats, bps, dayLabel, humanize, int, num, pct, sessionClock, signed } from '@/lib/format';
 import { loadRunMeta, type RunMeta } from '@/lib/run-meta';
 import { useMarketWebSocket } from '@/lib/websocket';
 import { useMarketStore } from '@/store/market-store';
@@ -23,6 +24,12 @@ const INTERVALS: Array<{ value: Interval; label: string }> = [
   { value: '1', label: '1s' },
   { value: '5', label: '5s' },
   { value: '60', label: '1m' },
+];
+/** On a replayed day every step is one real minute. */
+const REPLAY_INTERVALS: typeof INTERVALS = [
+  { value: '1', label: '1m' },
+  { value: '5', label: '5m' },
+  { value: '60', label: '1h' },
 ];
 
 function downloadJson(payload: unknown, name: string) {
@@ -87,6 +94,9 @@ export default function DashboardPage() {
   const detection = data?.large_order_detection;
   const alert = [...alerts].reverse().find((a) => !a.dismissed);
   const live = connected && running;
+  const replay = data?.replay;
+  const clock = (seconds: number) => sessionClock(seconds, false, Boolean(replay));
+  const intervals = replay ? REPLAY_INTERVALS : INTERVALS;
   const finished = Boolean(data) && !running;
 
   const stop = async () => {
@@ -111,7 +121,8 @@ export default function DashboardPage() {
   };
 
   const headerFacts = [
-    { k: 'Time', v: data ? sessionClock(data.timestamp) : undefined },
+    { k: 'Replaying', v: replay ? `${replay.symbol}, ${dayLabel(replay.date)}` : undefined },
+    { k: 'Time', v: data ? clock(data.timestamp) : undefined },
     { k: 'Step', v: data ? int(data.step) : undefined },
     { k: 'Phase', v: data?.session_phase && humanize(data.session_phase.toLowerCase()) },
     { k: 'Scenario', v: humanize(data?.scenario.name ?? meta?.scenario ?? '') },
@@ -146,7 +157,7 @@ export default function DashboardPage() {
         <div role="alert" className="border-b border-alert-line bg-alert-bg">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
             <span>
-              <strong className="font-semibold text-accent">Liquidity stress reached {alert.level} at {sessionClock(alert.timestamp)}.</strong>{' '}
+              <strong className="font-semibold text-accent">Liquidity stress reached {alert.level} at {clock(alert.timestamp)}.</strong>{' '}
               <span className="text-fg-2">
                 Now: stress {num(prediction?.stress_score)} ({prediction?.warning_level ?? '—'})
                 {prediction?.features.depth_ratio != null && `, depth at ${pct(prediction.features.depth_ratio)} of its baseline`}
@@ -180,15 +191,17 @@ export default function DashboardPage() {
           <Stat label="Bid depth" info={TERM_GLOSSARY['Bid depth']} value={int(data ? book.bidDepth : null)} note={bidShare != null ? `${pct(bidShare)} of median` : undefined} alert={(bidShare ?? 1) < 0.6} />
           <Stat label="Ask depth" info={TERM_GLOSSARY['Ask depth']} value={int(data ? book.askDepth : null)} note={askShare != null ? `${pct(askShare)} of median` : undefined} alert={(askShare ?? 1) < 0.6} />
           <Stat label="Imbalance" info={TERM_GLOSSARY['Imbalance']} value={data ? signed(book.imbalance) : '—'} note={data ? (book.imbalance < -0.2 ? 'sell-heavy book' : book.imbalance > 0.2 ? 'buy-heavy book' : 'balanced book') : undefined} alert={Math.abs(book.imbalance) > 0.2} />
-          <Stat label="Volatility" info={TERM_GLOSSARY['Volatility']} value={data?.volatility ? `${num(data.volatility * 100, 1)}%` : '—'} note="last 5 min, annualized" />
+          <Stat label="Volatility" info={TERM_GLOSSARY['Volatility']} value={data?.volatility ? `${num(data.volatility * 100, 1)}%` : '—'} note={replay ? 'this session, annualized' : 'last 5 min, annualized'} />
           <Stat label="VWAP" info={TERM_GLOSSARY['VWAP']} value={num(vwap, 3)} note="session · estimated" />
           <Stat label="Match rate" info={TERM_GLOSSARY['Match rate']} value={data?.order_flow ? `${num(data.order_flow.match_rate, 0)}%` : '—'} note={data?.order_flow ? `${int(data.order_flow.fills)} fills` : undefined} />
         </StatGrid>
 
+        {data?.nse_forecast && replay && <ForecastPanel forecast={data.nse_forecast} replay={replay} />}
+
         <div className="flex flex-wrap items-stretch gap-3">
           <Panel
             title="Mid price"
-            actions={<Segmented label="Candle interval" role="tab" size="sm" options={INTERVALS} value={candleInterval} onChange={setCandleInterval} />}
+            actions={<Segmented label="Candle interval" role="tab" size="sm" options={intervals} value={candleInterval} onChange={setCandleInterval} />}
             className="flex-[999_1_640px]"
           >
             {candles.length ? (
@@ -198,12 +211,12 @@ export default function DashboardPage() {
                 slots={40}
                 height={360}
                 showVwap
-                timeLabel={(ms) => sessionClock(ms / 1000)}
-                label={`Mid-price candles at ${INTERVALS.find((i) => i.value === candleInterval)?.label} with estimated volume and VWAP; shaded spans mark liquidity warnings`}
+                timeLabel={(ms) => clock(ms / 1000)}
+                label={`Mid-price candles at ${intervals.find((i) => i.value === candleInterval)?.label} with estimated volume and VWAP; shaded spans mark liquidity warnings`}
               />
             ) : <EmptyState>Candles appear with the first market updates.</EmptyState>}
           </Panel>
-          <StressPanel prediction={prediction} detection={detection} />
+          <StressPanel prediction={prediction} detection={detection} replay={Boolean(replay)} />
         </div>
 
         <div className="flex flex-wrap items-stretch gap-3">

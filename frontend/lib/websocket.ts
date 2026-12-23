@@ -24,6 +24,8 @@ function normalizeMarketUpdate(data: Partial<MarketUpdate>): MarketUpdate {
     order_book: data.order_book ?? { bids: [], asks: [] },
     liquidity_prediction: data.liquidity_prediction ?? null,
     large_order_detection: data.large_order_detection ?? null,
+    nse_forecast: data.nse_forecast ?? null,
+    replay: data.replay ?? null,
     agent_metrics: data.agent_metrics ?? {},
     step: finiteNumber(data.step, 0),
     volatility: finiteNumber(data.volatility, 0),

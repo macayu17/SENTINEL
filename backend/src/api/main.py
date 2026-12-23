@@ -6,6 +6,7 @@ from typing import Optional
 import asyncio
 import secrets
 
+import numpy as np
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -19,6 +20,7 @@ from ..market.scenario import get_scenario_config, list_scenarios
 from ..data.historical import HistoricalDataset, parse_nse_csv
 from ..prediction.liquidity_shock import LiquidityShockPredictor
 from ..prediction.large_order import LargeOrderDetector
+from ..prediction.nse_forecast import NseForecaster, load_model
 from ..utils.logger import get_logger
 from ..utils.config import config
 from ..report_pdf import build_simulation_pdf
@@ -28,6 +30,7 @@ logger = get_logger("api")
 simulator: Optional[MarketSimulator] = None
 liquidity_predictor = LiquidityShockPredictor(warmup_observations=60)
 large_order_detector = LargeOrderDetector()
+nse_forecaster: Optional[NseForecaster] = None  # only while replaying one NSE day
 manager = ConnectionManager()
 
 _sim_task: Optional[asyncio.Task] = None
@@ -94,6 +97,7 @@ def _finalize_report(sim: MarketSimulator) -> None:
         **sim.get_export_snapshot(_warning_timeline),
         "status": "completed",
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "nse_forecast": nse_forecaster.report() if nse_forecaster else None,
     }
 
 
@@ -222,12 +226,15 @@ async def list_sandbox_scenarios():
 
 @app.get("/api/historical/datasets")
 async def list_historical_datasets():
-    return {"datasets": [
-        {"id": item.dataset_id, "filename": item.filename, "symbol": item.symbol,
-         "points": len(item.points), "start": item.start, "end": item.end,
-         "initial_price": item.points[0].price}
-        for item in _historical_datasets.values()
-    ]}
+    return {"datasets": [_dataset_info(item) for item in _historical_datasets.values()]}
+
+
+def _dataset_info(dataset: HistoricalDataset) -> dict:
+    days, grid = dataset.sessions
+    return {"id": dataset.dataset_id, "filename": dataset.filename, "symbol": dataset.symbol,
+            "points": len(dataset.points), "start": dataset.start, "end": dataset.end,
+            "initial_price": dataset.points[0].price,
+            "days": [{"date": day, "minutes": int(np.isfinite(prices).sum())} for day, prices in zip(days, grid)]}
 
 
 @app.post("/api/historical/import")
@@ -248,9 +255,7 @@ async def import_historical_csv(request: Request, filename: str = "historical.cs
     _historical_datasets[dataset_id] = dataset
     while len(_historical_datasets) > MAX_HISTORICAL_DATASETS:
         del _historical_datasets[next(iter(_historical_datasets))]
-    return {"id": dataset.dataset_id, "filename": dataset.filename, "symbol": dataset.symbol,
-            "points": len(dataset.points), "start": dataset.start, "end": dataset.end,
-            "initial_price": dataset.points[0].price}
+    return await run_in_threadpool(_dataset_info, dataset)
 
 
 class SandboxCreateRequest(BaseModel):
@@ -262,11 +267,28 @@ class SandboxCreateRequest(BaseModel):
     scenario: str = "normal"
     seed: Optional[int] = None
     historical_dataset_id: Optional[str] = None
+    historical_day: Optional[str] = None  # replay one day of a minute file, with the NSE forecast
 
 
 @app.post("/api/sandbox/create")
 async def create_sandbox(request: SandboxCreateRequest):
-    global simulator, _sim_task, _last_simulation_report
+    global simulator, _sim_task, _last_simulation_report, nse_forecaster
+
+    # Checked first, so a refused request never stops the session that is already running.
+    historical = _historical_datasets.get(request.historical_dataset_id) if request.historical_dataset_id else None
+    if request.historical_dataset_id and historical is None:
+        raise HTTPException(status_code=404, detail="Historical dataset not found")
+    replay_prices = [point.price for point in historical.points] if historical else None
+    replay, forecaster = None, None
+    if request.historical_day:
+        days, grid = historical.sessions if historical else ([], None)
+        if request.historical_day not in days:
+            raise HTTPException(status_code=404, detail="That trading day is not in the file")
+        day = days.index(request.historical_day)
+        replay_prices = grid[day][np.isfinite(grid[day])].tolist()
+        replay = {"symbol": historical.symbol, "date": request.historical_day}
+        model = load_model()
+        forecaster = NseForecaster(grid, day, model) if model else None
 
     _stop_running_simulation()
     _reset_run_tracking()
@@ -275,10 +297,6 @@ async def create_sandbox(request: SandboxCreateRequest):
     run_seed = request.seed if request.seed is not None else secrets.randbits(32)
     run_speed = _clamp_simulation_speed(request.speed)
     agents = create_sandbox_agents(request.preset, scenario=scenario, seed=run_seed)
-    historical = _historical_datasets.get(request.historical_dataset_id) if request.historical_dataset_id else None
-    if request.historical_dataset_id and historical is None:
-        raise HTTPException(status_code=404, detail="Historical dataset not found")
-    replay_prices = [point.price for point in historical.points] if historical else None
     effective_initial_price = replay_prices[0] if replay_prices else request.initial_price
 
     # 20% annualized fundamental volatility per simulated second. Microstructure noise and
@@ -305,7 +323,10 @@ async def create_sandbox(request: SandboxCreateRequest):
         seed=run_seed,
         historical_prices=replay_prices,
         historical_dataset_id=historical.dataset_id if historical else None,
+        replay=replay,
+        **({"venue": "NSE"} if replay else {}),
     )
+    nse_forecaster = forecaster
     _last_simulation_report = None
     _sim_task = asyncio.create_task(_run_simulation_loop(simulator))
     return {"status": "started", "preset": request.preset, "agents": len(agents),
@@ -352,6 +373,7 @@ def _build_market_update(
     large_order_detection: Optional[dict],
     agent_metrics: dict,
     active_simulator: MarketSimulator,
+    nse_forecast: Optional[dict] = None,
 ) -> dict:
     update = {
         "type": "market_update",
@@ -362,6 +384,8 @@ def _build_market_update(
         "order_book": {"bids": state["bid_levels"], "asks": state["ask_levels"]},
         "liquidity_prediction": liquidity_prediction,
         "large_order_detection": large_order_detection,
+        "nse_forecast": nse_forecast,
+        "replay": active_simulator.replay,
         "agent_metrics": agent_metrics,
         "step": state["step"],
         "volatility": active_simulator.realized_volatility(),
@@ -390,6 +414,7 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
             state = sim.step()
             liquidity_prediction = liquidity_predictor.predict(state)
             large_order_detection = large_order_detector.detect(state)
+            nse_forecast = nse_forecaster.update(sim.step_count) if nse_forecaster else None
             _record_step_warnings(
                 state=state,
                 liquidity_prediction=liquidity_prediction,
@@ -410,6 +435,7 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
                     large_order_detection=large_order_detection,
                     agent_metrics=agent_metrics,
                     active_simulator=sim,
+                    nse_forecast=nse_forecast,
                 ))
             await asyncio.sleep(0.1 / _clamp_simulation_speed(sim.speed_multiplier))
 

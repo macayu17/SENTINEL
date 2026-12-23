@@ -23,9 +23,11 @@ const HEADLINE = ['spread_ratio', 'depth_ratio', 'bid_depth_ratio', 'ask_depth_r
 /** Readings measured against their own normal: 1.00 sits at the middle of the bar. */
 const isRatio = (key: string) => /ratio|_change_|baseline_vs/.test(key);
 
-export default function StressPanel({ prediction, detection }: {
+export default function StressPanel({ prediction, detection, replay = false }: {
   prediction: LiquidityPrediction | null | undefined;
   detection: LargeOrderDetection | null | undefined;
+  /** A replayed step is a minute of the day, but the agents still act once per step. */
+  replay?: boolean;
 }) {
   const [held, setHeld] = useState<LargeOrderDetection | null>(null);
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function StressPanel({ prediction, detection }: {
   const listed = collapsible && !showAll ? headline : features;
   const hiddenAlarms = features.filter(([key, value]) => !HEADLINE.includes(key) && alarming(key, value)).length;
   return (
-    <Panel title="Liquidity stress" caption={prediction && (prediction.method === 'calibrating' ? 'learning what is normal' : `${prediction.horizon_seconds ? `next ${prediction.horizon_seconds} s` : 'right now'} · ${prediction.method.endsWith('_model') ? 'trained model' : 'rule-based'}`)} className="flex-[1_1_340px] !gap-3.5">
+    <Panel title="Liquidity stress" caption={prediction && (prediction.method === 'calibrating' ? 'learning what is normal' : `${prediction.horizon_seconds ? `next ${prediction.horizon_seconds} ${replay ? 'steps' : 's'}` : 'right now'} · ${prediction.method.endsWith('_model') ? 'trained model' : 'rule-based'}`)} className="flex-[1_1_340px] !gap-3.5">
       {!prediction ? <EmptyState>Waiting for the first detector reading.</EmptyState> : (
         <>
           <StressMeter stress={prediction.stress_score} level={prediction.warning_level} health={prediction.health_score} />

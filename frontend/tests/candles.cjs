@@ -11,7 +11,7 @@ function load(relative) {
   return loaded.exports;
 }
 const { aggregateCandles, mergeSpans, priceTicks, timeTicks } = load('../lib/candles.ts');
-const { humanize, num, signed } = load('../lib/format.ts');
+const { dayLabel, humanize, minuteClock, num, sessionClock, signed } = load('../lib/format.ts');
 const points = [
   { receivedAt: 2900, price: 101 },
   { receivedAt: 1000, price: 100 },
@@ -56,3 +56,11 @@ assert.equal(humanize('liquidity_shock'), 'Liquidity shock');
 assert.equal(humanize('MarketMaker'), 'Market maker');
 assert.equal(humanize('HFT'), 'HFT');
 console.log('Formatting: passed (zero has no sign, readable names)');
+
+assert.equal(sessionClock(60), '09:31:00');
+assert.equal(sessionClock(60, false, true), '10:15:00');
+assert.equal(sessionClock(90.5, true, true), '10:45:30.000');
+assert.equal(minuteClock(0), '09:15');
+assert.equal(minuteClock(374), '15:29');
+assert.equal(dayLabel('2026-12-22'), '22 Dec 2026');
+console.log('Clocks: passed (simulated session, replayed NSE day)');

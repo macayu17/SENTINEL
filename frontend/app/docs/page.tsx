@@ -359,6 +359,10 @@ npm run dev        # then open http://localhost:3000`}</pre>
             </div>
             <p className={prose}>Average precision measures how often a raised warning is right, weighted across all thresholds; higher is better, and it depends on how rare crunches are. Logistic regression, random forests, XGBoost, larger LightGBM models and ensembles were all tried and scored lower. One honest caveat: part of the gain comes from the 5 and 15 minute memory. After an unusually calm minute, even a return to normal spreads counts as a crunch under the definition above, and the model learns to expect it.</p>
             <p className={note}>Without the trained model file, the backend falls back to <code>adaptive_stress</code>: a simple comparison of the current book with its own recent history. It reports <code>calibrating</code> for the first few seconds.</p>
+            <h3 className={h3}>The NSE forecast</h3>
+            <p className={prose}>When you replay a day of one-minute NSE prices, a second model forecasts the real stock as the day unfolds. Every minute from 09:45 to 14:59 it gives the chance of a sharp move (0.5% or more) in the next 15 minutes, and the range the price should land in 8 times out of 10. It sees only prices up to that minute; the real ones then arrive and score it.</p>
+            <p className={prose}>It learned from 15 large NSE stocks, January 2022 to June 2025, and was tested on days it never saw. From 26 November to 22 December 2026 it scored <strong>0.76</strong> ROC-AUC on sharp moves, against 0.71 for simply looking at how much the price had just moved. A sharp move followed 16% of its raised readings and 3% of the rest, and its range held 80.5% of the time. On eight stocks it was never trained on, from January to April 2026, it scored 0.78 (simple rule: 0.75).</p>
+            <p className={note}>It does not predict direction. We tried: up or down 15 minutes ahead scored about 0.52, barely better than a coin flip, so it is left out.</p>
             <h3 className={h3}>Large order detection</h3>
             <p className={prose}>Separately, SENTINEL scans the visible book for one price level that is far bigger than the rest (pattern <code>large_level</code>). It could be a big fund parking an order, or a spoofer showing size it will cancel. Each flag reports the side, price, estimated size, how many times the median level it is, its share of that side, and a confidence from 0 to 1.</p>
             <p className="m-0 max-w-[720px] rounded-xl bg-ink px-4 py-3.5 text-fg">Read signals as evidence, not instructions. A good habit: when a signal moves, find the change in orders, depth or flow that moved it.</p>
@@ -429,7 +433,7 @@ npm run dev        # then open http://localhost:3000`}</pre>
           <section id="limits" className="flex scroll-mt-4 flex-col gap-2.5 rounded-panel bg-ink px-6 py-[22px] text-fg">
             <h2 className={h2}>14. Safety and limitations</h2>
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-fg-2">
-              <li>Everything here is simulated: prices, trades and profits are synthetic.</li>
+              <li>Everything here is simulated: prices, trades and profits are synthetic. The one exception is a replayed day, whose price path is real.</li>
               <li>Warnings are research signals, not investment advice.</li>
               <li>The model was trained on five days of 2012 data for five large US stocks; other markets and periods may behave differently.</li>
               <li>Results depend on the scenario, seed, bot mix, latency and run length. Repeat runs before drawing conclusions.</li>

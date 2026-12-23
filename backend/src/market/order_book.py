@@ -53,6 +53,12 @@ class OrderBook:
         self._depth_cache.clear()
         self._insert(order)
 
+    def shift(self, amount: float) -> None:
+        """Move every resting order by the same amount, keeping spread, depth and priority."""
+        for order in self.bids + self.asks:
+            order.price = round(order.price + amount, 2)
+        self._depth_cache.clear()
+
     def _would_cross(self, order: Order) -> bool:
         """True if this limit price would take liquidity instead of posting."""
         if order.side == OrderSide.BUY:

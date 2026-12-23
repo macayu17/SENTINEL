@@ -2,6 +2,7 @@ import type { OrderBook, OrderLevel } from '@/types/market';
 
 export const TICK = 0.01;
 const SESSION_OPEN_SECONDS = 9.5 * 3600; // sim time 0 is the 09:30 open of a 6.5-hour session
+const NSE_OPEN_SECONDS = 9.25 * 3600; // a replayed day starts at 09:15 and each sim second is one real minute
 
 const ok = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
@@ -40,16 +41,24 @@ export function bps(spread: unknown, mid: unknown): number | null {
   return ok(spread) && ok(mid) && mid > 0 ? (spread / mid) * 10_000 : null;
 }
 
-/** Sim seconds → exchange clock, e.g. 3725.4 → "10:32:05.400". */
-export function sessionClock(seconds: unknown, millis = false): string {
+/** Sim seconds → exchange clock, e.g. 3725.4 → "10:32:05.400"; on a replayed NSE day 60 → "10:15:00". */
+export function sessionClock(seconds: unknown, millis = false, replay = false): string {
   if (!ok(seconds)) return '—';
-  const total = SESSION_OPEN_SECONDS + seconds;
+  const total = replay ? NSE_OPEN_SECONDS + seconds * 60 : SESSION_OPEN_SECONDS + seconds;
   const h = Math.floor(total / 3600) % 24;
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');
   const ms = millis ? `.${String(Math.floor((s % 1) * 1000)).padStart(3, '0')}` : '';
   return `${pad(h)}:${pad(m)}:${pad(s)}${ms}`;
+}
+
+/** Minutes since the 09:15 NSE open → "10:45". */
+export const minuteClock = (minute: number) => sessionClock(minute, false, true).slice(0, 5);
+
+/** "2026-12-22" → "22 Dec 2026". */
+export function dayLabel(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
 export function duration(seconds: unknown): string {

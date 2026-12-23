@@ -5,7 +5,9 @@ import { int, num, signed } from '@/lib/format';
 import { TERM_GLOSSARY } from '@/lib/glossary';
 import type { MarketUpdate } from '@/types/market';
 
-const compactUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 });
+const compact = (locale: string, currency: string) => new Intl.NumberFormat(locale, { style: 'currency', currency, notation: 'compact', maximumFractionDigits: 2 });
+const compactUsd = compact('en-US', 'USD');
+const compactInr = compact('en-IN', 'INR');
 
 /** Run counters, the 10 s aggressor split, signed flow buckets and the oracle reading. */
 export default function FlowPanel({ data, buckets }: {
@@ -13,6 +15,7 @@ export default function FlowPanel({ data, buckets }: {
   buckets: Array<{ t: number; buy: number; sell: number }>;
 }) {
   const flow = data?.order_flow;
+  const replay = Boolean(data?.replay); // each step is a minute, so ten seconds of flow is ten minutes of the day
   const buy = flow?.buy_volume ?? 0;
   const sell = flow?.sell_volume ?? 0;
   const total = buy + sell;
@@ -23,7 +26,7 @@ export default function FlowPanel({ data, buckets }: {
     { label: 'Fills', value: int(flow?.fills) },
     { label: 'Cancellations', value: int(flow?.cancelled) },
     { label: 'Match rate', value: flow ? `${num(flow.match_rate, 0)}%` : '—' },
-    { label: 'Submitted notional', value: flow?.submitted_notional != null ? compactUsd.format(flow.submitted_notional) : '—' },
+    { label: 'Submitted notional', value: flow?.submitted_notional != null ? (replay ? compactInr : compactUsd).format(flow.submitted_notional) : '—' },
     { label: 'Activity', value: data ? `${num(data.activity_multiplier, 2)}×` : '—' },
   ];
 
@@ -39,7 +42,7 @@ export default function FlowPanel({ data, buckets }: {
       </dl>
 
       <div className="flex flex-col gap-1.5">
-        <div className="flex justify-between text-xs text-fg-muted"><Term label="Aggressive buying, last 10 s" title="Aggressor volume" info={TERM_GLOSSARY['Aggressor volume']} /><span>Aggressive selling</span></div>
+        <div className="flex justify-between text-xs text-fg-muted"><Term label={`Aggressive buying, last 10 ${replay ? 'min' : 's'}`} title="Aggressor volume" info={TERM_GLOSSARY['Aggressor volume']} /><span>Aggressive selling</span></div>
         <div className="flex h-2.5 gap-[3px] overflow-hidden rounded-[5px]" aria-hidden="true">
           {total ? <>
             <span className="rounded-[5px] bg-fg" style={{ width: `${(buy / total) * 100}%` }} />
@@ -53,7 +56,7 @@ export default function FlowPanel({ data, buckets }: {
       </div>
 
       <div className="flex flex-1 flex-col gap-1.5">
-        <span className="text-xs text-fg-muted">Last two minutes, buying above the line and selling below</span>
+        <span className="text-xs text-fg-muted">{replay ? 'Last two hours' : 'Last two minutes'}, buying above the line and selling below</span>
         <div role="img" aria-label={`Aggressor buy and sell volume over the last ${buckets.length} five-second buckets`} className="relative grid min-h-[110px] flex-1 gap-0.5" style={{ gridTemplateColumns: `repeat(24, minmax(0, 1fr))` }}>
           <span className="absolute inset-x-0 top-1/2 h-px bg-line-strong" />
           {buckets.map((bucket) => (

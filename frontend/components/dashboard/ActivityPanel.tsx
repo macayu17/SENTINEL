@@ -21,6 +21,7 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
   const agents = groupByType(data?.agent_metrics ?? {});
   const orders = data?.recent_orders ?? [];
   const events = data?.events ?? [];
+  const replay = Boolean(data?.replay);
 
   return (
     <Panel title="Activity" flush actions={<Segmented label="Activity view" role="tab" options={TABS} value={tab} onChange={setTab} />}>
@@ -51,7 +52,7 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
             <tbody>
               {orders.map((order, index) => (
                 <tr key={`${order.id}-${order.status}-${index}`}>
-                  <td className="text-fg-muted">{sessionClock(order.timestamp, true)}</td>
+                  <td className="text-fg-muted">{sessionClock(order.timestamp, true, replay)}</td>
                   <td className="text-fg-muted">{order.id}</td>
                   <td>{order.agent_id}</td>
                   <td className="font-semibold" style={{ color: order.side === 'SELL' ? 'var(--accent)' : 'var(--fg)' }}>{humanize(order.side.toLowerCase())}</td>
@@ -70,7 +71,7 @@ export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
             <tbody>
               {events.map((event) => (
                 <tr key={event.id}>
-                  <td className="text-fg-muted">{sessionClock(event.timestamp, true)}</td>
+                  <td className="text-fg-muted">{sessionClock(event.timestamp, true, replay)}</td>
                   <td className="text-fg-muted">{int(event.step)}</td>
                   <td>{humanize(event.type)}</td>
                   <td className="font-semibold" style={{ color: SEVERITY_COLOR[event.severity] ?? 'var(--fg-muted)' }}>{humanize(event.severity)}</td>

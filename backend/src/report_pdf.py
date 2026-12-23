@@ -5,7 +5,7 @@ detectors, page three the measurements and how to read them. Typeface and colour
 are the web app's.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from io import BytesIO
 from math import ceil, floor, isfinite, log10
 from pathlib import Path
@@ -487,7 +487,40 @@ def _section(title: str, intro: str = "") -> list[Any]:
 # ── Report ─────────────────────────────────────────────────────────────────
 
 
+def _on_nse_clock(report: dict[str, Any]) -> dict[str, Any]:
+    """Restate a replayed day in session seconds: each step was one real minute from 09:15."""
+    at = lambda value: _float(value) * 60 - 15 * 60  # the session clock counts from 09:30
+    config = report["run_config"]
+    warnings = [
+        {**w, "timestamp": at(w.get("timestamp")), "until": at(w.get("until", w.get("timestamp"))) + 59,
+         "peak_time": at(w.get("peak_time", w.get("timestamp")))}
+        for w in report.get("warning_timeline") or []
+    ]
+    return {
+        **report,
+        "run_config": {**config, "elapsed_seconds": _float(config.get("elapsed_seconds")) * 60},
+        "price_path": [{**p, "timestamp": at(p.get("timestamp"))} for p in report.get("price_path") or []],
+        "warning_timeline": warnings,
+    }
+
+
+def _forecast_sentence(score: dict[str, Any]) -> str:
+    due = int(_float(score.get("ranges")))
+    if not due:
+        return ""
+    inside = int(_float(score.get("inside")))
+    return (f" The NSE model's {int(_float(score.get('horizon_minutes')))}-minute price range held {inside} of {due} times "
+            f"({inside / due:.0%}, aiming for 80%).")
+
+
 def build_simulation_pdf(report: dict[str, Any]) -> bytes:
+    replay = report.get("run_config", {}).get("replay")
+    if replay:
+        report = _on_nse_clock(report)
+    # The report typeface has no rupee sign.
+    money = (lambda value: _money(value).replace("$", "Rs ")) if replay else _money
+    currency = "rupees" if replay else "dollars"
+    replayed = f"{replay['symbol']}, {(day := date.fromisoformat(replay['date'])).day} {day:%B %Y}" if replay else ""
     config = report.get("run_config", {})
     path = report.get("price_path", []) or []
     flow = report.get("order_flow", {})
@@ -532,8 +565,9 @@ def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     else:
         verdict = "A calm session. Liquidity held up throughout."
     book = "the visible book all but emptied" if thinnest < 0.02 else f"the book held {thinnest:.0%} of its usual depth"
-    lede = (f"<font name='{BOLD}' color='#f2f0eb'>{escape(verdict)}</font> The price moved {_signed(change, '+.2f')}% over {elapsed} of simulated trading. "
-            f"The spread was usually {usual_spread:.1f} bps and {widest:.1f} at its widest. At the thinnest moment {book}.")
+    lede = (f"<font name='{BOLD}' color='#f2f0eb'>{escape(verdict)}</font> The price moved {_signed(change, '+.2f')}% over {elapsed} of {'replayed' if replay else 'simulated'} trading. "
+            f"The spread was usually {usual_spread:.1f} bps and {widest:.1f} at its widest. At the thinnest moment {book}."
+            + _forecast_sentence(report.get("nse_forecast") or {}))
 
     buffer = BytesIO()
     document = BaseDocTemplate(buffer, pagesize=A4, title=f"Sentinel session report: {scenario}", author="Sentinel", subject="Simulation session report")
@@ -546,8 +580,8 @@ def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     volatility = _float(metrics.get("volatility_mean"))
     story: list[Any] = [
         NextPageTemplate("later"),
-        _header(f"{scenario}, {_label(config.get('preset', 'unknown')).lower()} population",
-                ", ".join([_count(int(_float(config.get("agent_count"))), "bot"), seed_text, f"{str(config.get('latency_mode') or 'unknown').lower()} latency",
+        _header(replayed or f"{scenario}, {_label(config.get('preset', 'unknown')).lower()} population",
+                ", ".join([*(["NSE price replay", f"{scenario.lower()} scenario"] if replay else []), _count(int(_float(config.get("agent_count"))), "bot"), seed_text, f"{str(config.get('latency_mode') or 'unknown').lower()} latency",
                            f"informed traders {'on' if config.get('informed_access') else 'off'}"]),
                 lede, f"Session report, {_generated(report.get('generated_at'))}", _price_chart(path, windows),
                 "shaded where liquidity stress reached warning" if windows else ""),
@@ -576,10 +610,10 @@ def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     biggest = max((abs(row[4]) for row in ranked), default=0)
     traders = _table(
         [["Trader", "Bots", "Trades", "Net position", "", "Profit and loss"]]
-        + [[AGENT_NAMES.get(name.lower().replace("_", ""), _label(name)), bots, f"{count:,.0f}", _signed(position, "+,.0f"), _pnl_bar(pnl, biggest), _money(pnl)] for name, bots, count, position, pnl in ranked],
+        + [[AGENT_NAMES.get(name.lower().replace("_", ""), _label(name)), bots, f"{count:,.0f}", _signed(position, "+,.0f"), _pnl_bar(pnl, biggest), money(pnl)] for name, bots, count, position, pnl in ranked],
         [43 * mm, 12 * mm, 18 * mm, 24 * mm, 57 * mm, 24 * mm], right=(1, 2, 3, 4, 5))
     traders.setStyle(TableStyle([("FONT", (5, 1), (5, -1), BOLD, 9)] + [("TEXTCOLOR", (5, i), (5, i), ACCENT_DEEP) for i, row in enumerate(ranked, start=1) if _money(row[4])[0] == "\u2212"]))
-    story += _section("Who made and lost money", "In dollars after fees, with open positions valued at the final price.")
+    story += _section("Who made and lost money", f"In {currency} after fees, with open positions valued at the final price.")
     story.append(traders if ranked else Paragraph("No bots were recorded.", STYLES["body"]))
 
     buy, sell = _float(summary.get("buy_volume")), _float(summary.get("sell_volume"))
@@ -622,18 +656,20 @@ def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     for key, value in metrics.items():
         name, spec, meaning = METRIC_INFO.get(key, (_label(key), "{:.4f}", ""))
         number = _float(value, float("nan"))
+        if replay:
+            spec = spec.replace("$", "Rs ")
         measures.append([name, spec.format(number).replace("-", "\u2212") if isfinite(number) else "\u2014", Paragraph(escape(meaning), TABLE_CELL)])
     measured = _table(measures, [43 * mm, 26 * mm, CONTENT_W - 69 * mm], right=(1,))
     measured.setStyle(TableStyle([("LEFTPADDING", (2, 0), (2, -1), 8 * mm), ("FONT", (1, 1), (1, -1), BOLD, 9)]))
     story += _section("Measurements", "Taken from every recorded second. Use them to compare runs with other scenarios or seeds.")
     story.append(measured)
-    terms = [[Paragraph(f"<font name='{BOLD}' color='#1b1b1f'>{escape(term)}</font><br/>{escape(meaning)}", ParagraphStyle(name="TermGap", parent=STYLES["term"], spaceAfter=8))] for term, meaning in GLOSSARY]
+    terms = [[Paragraph(f"<font name='{BOLD}' color='#1b1b1f'>{escape(term)}</font><br/>{escape(meaning.replace('dollars', currency))}", ParagraphStyle(name="TermGap", parent=STYLES["term"], spaceAfter=8))] for term, meaning in GLOSSARY]
     half = ceil(len(terms) / 2)
     story += _section("Terms used in this report")
     story += [Spacer(1, 5), _pair([t for row in terms[:half] for t in row], [t for row in terms[half:] for t in row])]
     story += _section("How far to trust this")
     story.append(Paragraph(
-        f"This is one simulated run, resting on {_count(len(path), 'recorded second')} and {_count(len(trades), 'trade')}. Prices, fills and profits come from Sentinel's simulator, "
+        f"This is one simulated run, resting on {_count(len(path), 'recorded second')} and {_count(len(trades), 'trade')}. {'The price path is the real one; fills and profits' if replay else 'Prices, fills and profits'} come from Sentinel's simulator, "
         "not a real exchange, so nothing here is evidence of real-market profit or a forecast. A short run gives rough numbers: repeat it with other seeds before "
         "drawing conclusions. The same seed and settings reproduce a run exactly, and the JSON download holds the raw record.", STYLES["body"]))
 

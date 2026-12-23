@@ -76,6 +76,7 @@ class MarketSimulator:
         preset: str = "custom",
         historical_prices: Optional[List[float]] = None,
         historical_dataset_id: Optional[str] = None,
+        replay: Optional[Dict[str, str]] = None,
     ) -> None:
         self.agents = list(agents)
         self._agents_by_id: Dict[str, BaseAgent] = {}
@@ -89,6 +90,7 @@ class MarketSimulator:
         self.preset = preset
         self.historical_prices = list(historical_prices or [])
         self.historical_dataset_id = historical_dataset_id
+        self.replay = replay  # {"symbol", "date"} when each step is one minute of a real trading day
         self.scenario = scenario if isinstance(scenario, ScenarioConfig) else get_scenario_config(scenario)
         self.order_ttl_seconds = float(
             self.scenario.order_ttl_seconds if order_ttl_seconds is None else order_ttl_seconds
@@ -467,6 +469,14 @@ class MarketSimulator:
                 dataset_id=self.historical_dataset_id,
                 price=target,
             )
+        # A replayed row is minutes of trading, long enough for everyone to re-quote around the
+        # new price. Without this the old quotes are stranded and the book looks like a crisis.
+        crossed = self._session_profile()[0] == "PREOPEN"
+        centre = self.current_price if crossed else (self.order_book.mid_price or self.current_price)
+        self.order_book.shift(round((target - centre) / TICK) * TICK)
+        if self.oracle.enabled:
+            self.oracle.announce(target / self.current_price - 1)
+            self.oracle.config.r_bar = target
         self.current_price = target
 
     def _sweep_scenario_flow(self, side: OrderSide) -> None:
@@ -1280,6 +1290,7 @@ class MarketSimulator:
                 "informed_access": self.informed_oracle_access,
                 "historical_dataset_id": self.historical_dataset_id,
                 "historical_replay": bool(self.historical_prices),
+                "replay": self.replay,
                 "steps": self.step_count,
             },
             "price_path": list(self._samples),

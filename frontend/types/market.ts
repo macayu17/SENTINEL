@@ -22,6 +22,30 @@ export interface LiquidityPrediction {
   horizon_seconds: number;
 }
 
+/** The NSE day being replayed: every step is one real minute from 09:15. */
+export interface Replay {
+  symbol: string;
+  date: string;
+}
+
+export interface NseForecast {
+  status: "collecting" | "live" | "closed";
+  /** Minutes since 09:15. */
+  minute: number;
+  horizon_minutes: number;
+  starts_in?: number;
+  move_probability?: number;
+  usual_probability?: number;
+  raised?: boolean;
+  low?: number;
+  high?: number;
+  /** [minute, price], recent minutes only. */
+  prices: Array<[number, number]>;
+  /** [minute, low, high]: the range given for that minute, `horizon_minutes` earlier. */
+  band: Array<[number, number, number]>;
+  score: { ranges: number; inside: number; raised: number; raised_sharp: number; sharp_moves: number };
+}
+
 export interface LargeOrderDetection {
   pattern: "large_level";
   source: "visible_order_book";
@@ -104,6 +128,8 @@ export interface MarketUpdate {
   order_book: OrderBook;
   liquidity_prediction: LiquidityPrediction | null;
   large_order_detection: LargeOrderDetection | null;
+  nse_forecast?: NseForecast | null;
+  replay?: Replay | null;
   agent_metrics: Record<string, AgentMetric>;
   step: number;
   volatility: number;

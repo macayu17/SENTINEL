@@ -63,6 +63,10 @@ export const TERM_GLOSSARY: Record<string, string> = {
   'Stress score': 'The model\'s probability (0 to 1) that within the next 60 seconds the spread will reach 2.5× normal or the depth will fall to 40% of normal. It is computed every simulated second.',
   Health: 'One minus the stress score. 1.00 is perfectly healthy, 0 is a crunch in progress.',
   'Warning level': 'The stress score in bands: safe below 0.20, caution 0.20–0.40, warning 0.40–0.60, critical above 0.60.',
+  // NSE forecast
+  'Sharp move': 'The model\'s probability that the price will be 0.5% or more away from its current level at some minute in the next 15. It is raised when it reaches twice the usual chance. It says how far, not which way.',
+  'Expected range': 'Where the model expects the price to be 15 minutes from now, 8 times out of 10. It widens when the market is moving more.',
+  'Range held': 'How often the real price landed inside the range given 15 minutes earlier. A well-made 80% range should hold about 80% of the time, not 100%.',
   // Large orders
   'Side · price': 'Which side the unusually large resting order is on (BUY or SELL) and its price level.',
   'Est. size': 'Number of shares resting at that price level.',

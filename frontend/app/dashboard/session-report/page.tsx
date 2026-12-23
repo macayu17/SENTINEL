@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import AppHeader from '@/components/ui/AppHeader';
 import CandleChart from '@/components/ui/CandleChart';
-import { LEVEL_COLOR, bps, duration, groupByType, humanize, int, median, num, pct, sessionClock, signed } from '@/lib/format';
+import { LEVEL_COLOR, bps, dayLabel, duration, groupByType, humanize, int, median, num, pct, sessionClock, signed } from '@/lib/format';
 import { aggregateCandles } from '@/lib/candles';
 import { api } from '@/lib/api-client';
 import { loadRunMeta } from '@/lib/run-meta';
@@ -34,7 +34,6 @@ function download(blob: Blob, name: string) {
 
 const cell = (value: unknown) => (typeof value === 'number' ? value : Number(value));
 const peakScore = (row: Record<string, unknown>) => cell(row.peak_score ?? row.stress_score);
-const peakTime = (row: Record<string, unknown>) => sessionClock(cell(row.peak_time ?? row.timestamp));
 
 function Card({ id, title, aside, children, className = '' }: { id: string; title: string; aside?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -137,6 +136,12 @@ export default function SessionReportPage() {
   const launched = loadRunMeta();
   const preset = run.preset === 'custom' && launched && launched.seed === run.seed ? launched.preset : run.preset;
   const { path, peak } = derived;
+  const { replay } = run;
+  const forecast = report.nse_forecast;
+  const clock = (seconds: unknown) => sessionClock(seconds, false, Boolean(replay));
+  const peakTime = (row: Record<string, unknown>) => clock(cell(row.peak_time ?? row.timestamp));
+  const candleName = `${derived.interval}-${replay ? 'minute' : 'second'} candles`;
+  const elapsed = replay ? `${int(run.elapsed_seconds)} minutes` : duration(run.elapsed_seconds);
   const open = path[0]?.price ?? run.initial_price;
   const close = path.at(-1)?.price ?? open;
   const change = open ? close / open - 1 : 0;
@@ -147,11 +152,11 @@ export default function SessionReportPage() {
   const largeFlags = report.warning_timeline.filter((w) => w.detector === 'visible_liquidity');
 
   const summary = [
-    `The mid moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${duration(run.elapsed_seconds)} of simulated trading.`,
+    `The mid moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${elapsed} of ${replay ? 'replayed' : 'simulated'} trading.`,
     peak
       ? `Liquidity stress peaked at ${num(peakScore(peak))} (${String(peak.warning_level)}) at ${peakTime(peak)}, across ${report.warning_timeline.length} detector transition${report.warning_timeline.length === 1 ? '' : 's'}.`
       : 'The liquidity detector never left the safe band.',
-    `The widest spread was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the session median)` : ''} at ${sessionClock(path[derived.maxSpreadIndex]?.timestamp)}, and visible depth bottomed at ${int(minDepth)}${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of median)` : ''}.`,
+    `The widest spread was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the session median)` : ''} at ${clock(path[derived.maxSpreadIndex]?.timestamp)}, and visible depth bottomed at ${int(minDepth)}${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of median)` : ''}.`,
     largeFlags.length ? `${largeFlags.length} large visible level${largeFlags.length === 1 ? ' was' : 's were'} flagged.` : '',
     `${int(flow.summary.fills)} trades from ${int(flow.summary.submitted)} orders, a ${num(flow.summary.match_rate, 0)}% match rate.`,
   ].filter(Boolean).join(' ');
@@ -162,7 +167,7 @@ export default function SessionReportPage() {
       <main className="mx-auto flex max-w-[1200px] flex-col gap-3.5 px-4 pb-16 pt-7 sm:px-6">
         <section className="flex flex-col gap-1 pb-1.5">
           <h1 className="m-0 font-display text-[36px] font-semibold leading-tight tracking-[-0.02em]">{humanize(run.scenario)}, {humanize(preset).toLowerCase()} population</h1>
-          <p className="m-0 text-[15px] text-fg-muted">Session report from a simulated {run.venue} venue</p>
+          <p className="m-0 text-[15px] text-fg-muted">{replay ? `Session report from a replay of ${replay.symbol} on ${dayLabel(replay.date)}` : `Session report from a simulated ${run.venue} venue`}</p>
         </section>
 
         <section aria-label="Configuration" className="grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line sm:grid-cols-4 lg:grid-cols-7 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
@@ -172,7 +177,7 @@ export default function SessionReportPage() {
             ['Seed', run.seed == null ? 'Random' : String(run.seed)],
             ['Latency', humanize(run.latency_mode.toLowerCase())],
             ['Oracle', run.informed_access ? 'On' : 'Off'],
-            ['Elapsed', duration(run.elapsed_seconds)],
+            ['Elapsed', elapsed],
             ['Generated', new Date(report.generated_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })],
           ].map(([label, value]) => (
             <div key={label} className="min-w-0 bg-ink-2 px-3.5 py-3"><span className="block text-xs text-fg-muted">{label}</span><span className="block truncate font-semibold">{value}</span></div>
@@ -201,16 +206,27 @@ export default function SessionReportPage() {
           ))}
         </section>
 
-        <Card id="tape" title="Price, spread and depth" aside={`${derived.interval}-second candles · shaded where stress reached warning`}>
+        <Card id="tape" title="Price, spread and depth" aside={`${candleName} · shaded where stress reached warning`}>
           {derived.candles.length ? (
             <>
               <CandleChart candles={derived.candles} shade={derived.warnWindows} height={260} showVolume={false}
-                timeLabel={(ms) => sessionClock(ms / 1000)} label={`${derived.interval}-second candles for the whole run`} />
+                timeLabel={(ms) => clock(ms / 1000)} label={`${candleName} for the whole run`} />
               <Sparkline label="Spread, bps" digits={1} points={path.map((p, i) => [p.timestamp, derived.spreadBps[i]])} span={derived.candles.length * derived.interval} color="var(--accent)" />
               <Sparkline label="Visible depth, shares" digits={0} points={path.map((p) => [p.timestamp, p.depth])} span={derived.candles.length * derived.interval} color="var(--fg-2)" />
             </>
           ) : <p className="m-0 text-fg-muted">No price observations were recorded.</p>}
         </Card>
+
+        {forecast && (
+          <Card id="forecast" title="NSE forecast" aside={`trained model · ${forecast.horizon_minutes} minutes ahead`}>
+            <Pairs rows={[
+              ['Price range held', forecast.ranges ? `${int(forecast.inside)} of ${int(forecast.ranges)} times (${pct(forecast.inside / forecast.ranges)}, aiming for 80%)` : 'no forecast came due'],
+              ['Sharp moves after a raised reading', forecast.raised ? `${int(forecast.raised_sharp)} of ${int(forecast.raised)}` : 'no raised readings'],
+              ['Sharp moves after the others', forecast.ranges > forecast.raised ? `${int(forecast.sharp_moves - forecast.raised_sharp)} of ${int(forecast.ranges - forecast.raised)}` : '—'],
+            ]} />
+            <p className="m-0 text-xs text-fg-muted">Each forecast was made before the prices it was scored on. One stock on one day is a small sample: in testing, 8 days in 10 landed between 70% and 89%.</p>
+          </Card>
+        )}
 
         <div className="flex flex-wrap items-stretch gap-3.5">
           <Card id="detectors" title="Warnings" aside={report.warning_timeline.length > detectors.length ? `first ${detectors.length} of ${report.warning_timeline.length}` : `${detectors.length} transitions`} className="flex-[1_1_520px]">
@@ -224,7 +240,7 @@ export default function SessionReportPage() {
                       const level = String(row.warning_level ?? '');
                       return (
                         <tr key={`${row.timestamp}-${index}`}>
-                          <td className="text-fg-muted">{sessionClock(cell(row.timestamp))}</td>
+                          <td className="text-fg-muted">{clock(cell(row.timestamp))}</td>
                           <td>{stress ? 'Liquidity stress' : 'Large order'}</td>
                           <td className="font-semibold" style={{ color: stress ? LEVEL_COLOR[level] : 'var(--accent)' }}>
                             {stress ? humanize(level) : `${humanize(String(row.side ?? ''))} ${int(cell(row.estimated_size))} shares`}
@@ -288,9 +304,9 @@ export default function SessionReportPage() {
           <Card id="coverage" title="Data coverage" className="flex-[1_1_380px]">
             <Pairs rows={[
               ['Simulation steps', int(run.steps)],
-              ['Elapsed (simulated)', duration(run.elapsed_seconds)],
+              [replay ? 'Elapsed (replayed)' : 'Elapsed (simulated)', elapsed],
               ['Price samples', int(path.length)],
-              [`${derived.interval} s candles`, int(derived.candles.length)],
+              [candleName[0].toUpperCase() + candleName.slice(1), int(derived.candles.length)],
               ['Recorded trades', int(flow.trades.length)],
               ['Exchange events', int(report.events.length)],
               ['Detector transitions', int(report.warning_timeline.length)],
