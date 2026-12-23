@@ -7,11 +7,12 @@ function load(relative) {
   const file = path.resolve(__dirname, relative);
   const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 } });
   const loaded = new Module(file);
+  loaded.require = (id) => (id.startsWith('@/') ? load(`../${id.slice(2)}.ts`) : require(id));
   loaded._compile(compiled.outputText, file);
   return loaded.exports;
 }
 const { aggregateCandles, mergeSpans, priceTicks, timeTicks } = load('../lib/candles.ts');
-const { dayLabel, humanize, minuteClock, num, sessionClock, signed } = load('../lib/format.ts');
+const { bps, dayLabel, humanize, minuteClock, num, sessionClock, signed } = load('../lib/format.ts');
 const points = [
   { receivedAt: 2900, price: 101 },
   { receivedAt: 1000, price: 100 },
@@ -64,3 +65,10 @@ assert.equal(minuteClock(0), '09:15');
 assert.equal(minuteClock(374), '15:29');
 assert.equal(dayLabel('2026-12-22'), '22 Dec 2026');
 console.log('Clocks: passed (simulated session, replayed NSE day)');
+
+assert.equal(bps(0.01, 100), 1);
+assert.equal(bps(0, 100), null); // nobody is quoting one side, or trading has not opened: there is no spread
+const { tapeMedians } = load('../lib/dashboard-data.ts');
+const sample = (spreadBps, depth) => ({ spreadBps, bidDepth: depth, askDepth: depth });
+assert.deepEqual(tapeMedians([sample(null, 17000), sample(null, 18000), sample(null, 18000), sample(1, 2500), sample(3, 2100)]), { spreadBps: 2, bidDepth: 2300, askDepth: 2300 });
+console.log('Spread and medians: passed (no quote, orders piled up before the open)');

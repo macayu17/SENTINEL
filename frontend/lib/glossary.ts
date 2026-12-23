@@ -62,7 +62,7 @@ export const FEATURE_GLOSSARY: Record<string, GlossaryEntry> = {
 /** Every other labelled number on the dashboard. */
 export const TERM_GLOSSARY: Record<string, string> = {
   // Liquidity stress
-  'Stress score': 'The model\'s probability (0 to 1) that within the next 60 seconds the spread will reach 2.5× normal, or the depth fall to 40% of normal, and stay there for at least 3 seconds. While a shock is already under way it reads 1.00. It is computed every simulated second.',
+  'Stress score': 'The model\'s probability (0 to 1) that within the next 60 seconds the spread will reach 2.5× normal, or the depth fall to 40% of normal, and stay there for at least 3 seconds. While a fixed rule sees a shock already under way it reads 1.00. It is computed every simulated second.',
   Health: 'One minus the stress score. 1.00 is perfectly healthy, 0 is a crunch in progress.',
   'Warning level': 'The stress score in bands: safe below 0.20, caution 0.20–0.40, warning 0.40–0.60, critical above 0.60.',
   // NSE forecast

@@ -48,7 +48,7 @@ export default function OrderBookPanel({ book, mid, spread, flagged }: {
           {asks.map((level, i) => ({ level, cum: askCum[i] })).reverse().map(({ level, cum }) => row('sell', level.price, level.size, cum))}
           <div className="my-0.5 flex flex-wrap justify-between gap-2 border-y border-line py-[7px] pr-2 text-[13px]">
             <span className="font-bold">Mid {num(mid, 3)}</span>
-            <span className="text-fg-muted">spread {num(spread, 2)} · {num(spreadBps, 1)} bps</span>
+            <span className="text-fg-muted">{spreadBps == null ? 'no spread' : `spread ${num(spread, 2)} · ${num(spreadBps, 1)} bps`}</span>
           </div>
           {bids.map((level, i) => row('buy', level.price, level.size, bidCum[i]))}
         </div>

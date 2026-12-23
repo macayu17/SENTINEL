@@ -86,12 +86,37 @@ def test_a_shock_under_way_is_critical_until_the_book_has_been_calm_for_ten_seco
     shock = feed(thin, 5)
     assert [r["warning_level"] for r in shock] == ["safe", "safe", "critical", "critical", "critical"]
     assert shock[-1]["stress_score"] == 1.0 and shock[-1]["probability"] == 0.1  # the forecast itself is unchanged
+    assert (shock[-1]["method"], shock[-1]["horizon_seconds"]) == ("shock_rule", 0)  # a fact about now, not the model
+    assert (shock[0]["method"], shock[0]["horizon_seconds"]) == ("order_book_model", 60)
 
     after = [r["warning_level"] for r in feed(_state(), 12)]
     assert after == ["critical"] * 9 + ["safe"] * 3
 
     broken = {**_state(), "spread": 0.24}  # 12 times normal: too extreme to wait three seconds
     assert predictor.predict(broken)["warning_level"] == "critical"
+
+
+def test_a_book_with_no_sellers_is_critical_at_once():
+    predictor = LiquidityShockPredictor()
+    for _ in range(100):
+        predictor.predict(_state())
+
+    # With nobody quoting one side there is no spread; the simulator reports it as 0.
+    empty = {**_state(), "spread": 0.0, "ask_depth": 0, "ask_levels": [], "total_depth": 2_600}
+
+    assert predictor.predict(empty)["warning_level"] == "critical"
+
+
+def test_orders_piled_up_before_the_open_are_not_taken_for_normal():
+    predictor = LiquidityShockPredictor(warmup_observations=60)
+    piled = {**_state(), "session_phase": "PREOPEN", "spread": 0.0, "bid_depth": 18_000, "ask_depth": 17_000, "total_depth": 35_000}
+
+    before = [predictor.predict(piled) for _ in range(300)]
+    after = [predictor.predict({**_state(), "session_phase": "OPEN"}) for _ in range(120)]
+
+    assert {(r["method"], r["stress_score"]) for r in before} == {("calibrating", 0.0)}
+    assert {r["method"] for r in after[:60]} == {"calibrating"}  # a minute of real trading to learn normal
+    assert "critical" not in {r["warning_level"] for r in after}
 
 
 def _live_warnings(scenario_name, steps=400, seed=11):

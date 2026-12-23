@@ -73,6 +73,7 @@ export default function SessionReportPage() {
     const interval = Math.max(5, Math.ceil(span / MAX_CANDLES / 5) * 5);
     const candles = aggregateCandles(path.map((p) => ({ receivedAt: p.timestamp * 1000, price: p.price })), interval * 1000);
     const spreadBps = path.map((p) => bps(p.spread, p.price) ?? 0);
+    const opened = Math.max(0, path.findIndex((p) => p.spread > 0)); // before the open orders pile up and there is no spread
     const trades = report.order_flow.trades;
     const tradedVolume = trades.reduce((total, t) => total + t.quantity, 0);
     const vwap = tradedVolume ? trades.reduce((total, t) => total + t.price * t.quantity, 0) / tradedVolume : null;
@@ -85,10 +86,10 @@ export default function SessionReportPage() {
     });
     return {
       path, interval, candles, spreadBps, tradedVolume, vwap, peak, warnWindows,
-      medianSpread: median(spreadBps),
-      medianDepth: median(path.map((p) => p.depth)),
+      medianSpread: median(spreadBps.filter((value) => value > 0)),
+      medianDepth: median(path.slice(opened).map((p) => p.depth)),
       maxSpreadIndex: spreadBps.reduce((best, v, i) => (v > spreadBps[best] ? i : best), 0),
-      minDepthIndex: path.reduce((best, p, i) => (p.depth < path[best].depth ? i : best), 0),
+      minDepthIndex: path.reduce((best, p, i) => (i > opened && p.depth < path[best].depth ? i : best), opened),
       groups: groupByType(report.agent_metrics),
     };
   }, [report]);

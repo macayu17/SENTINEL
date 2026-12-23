@@ -390,6 +390,16 @@ def test_pdf_is_three_pages_in_the_site_typeface_however_busy_the_run(steps, str
     assert len(pdf) < 200_000
 
 
+def test_thinnest_moment_ignores_the_minutes_before_the_open():
+    before = [{"timestamp": t, "price": 100.0, "spread": 0.0, "depth": 1_000 + 300 * t} for t in range(60)]
+    trading = [{"timestamp": 60 + t, "price": 100.0, "spread": 0.01, "depth": 4_000} for t in range(20)]
+    emptied = [{"timestamp": 80, "price": 100.0, "spread": 0.0, "depth": 400}]  # nobody left on one side
+
+    assert report_pdf._since_the_open(before + trading) == trading
+    assert report_pdf._since_the_open(before + trading + emptied) == trading + emptied  # that is the thinnest moment
+    assert report_pdf._since_the_open(before) == before
+
+
 def test_pdf_shades_only_the_seconds_the_detector_was_raised():
     calm_again = [
         {"timestamp": 61.0, "until": 69.0, "detector": "liquidity_stress", "warning_level": "critical"},

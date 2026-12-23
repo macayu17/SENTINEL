@@ -90,11 +90,13 @@ export function estimatedVwap(tape: TapeSample[]): number | null {
   return volume > 0 ? notional / volume : null;
 }
 
+/** Normal while trading: orders piled up before the open, when there is no spread yet, do not count. */
 export function tapeMedians(tape: TapeSample[]) {
+  const trading = tape.filter((sample) => sample.spreadBps != null);
   return {
-    spreadBps: median(tape.map((sample) => sample.spreadBps ?? NaN)),
-    bidDepth: median(tape.map((sample) => sample.bidDepth)),
-    askDepth: median(tape.map((sample) => sample.askDepth)),
+    spreadBps: median(trading.map((sample) => sample.spreadBps ?? NaN)),
+    bidDepth: median(trading.map((sample) => sample.bidDepth)),
+    askDepth: median(trading.map((sample) => sample.askDepth)),
   };
 }
 

@@ -54,6 +54,7 @@ export default function StressPanel({ prediction, detection, replay = false }: {
               info="Each line is one number the model reads every second. Most are the current value divided by its own recent normal, so 1.00, the notch in the bar, means normal. Orange means that reading points towards stress."
               className="text-xs text-fg-muted"
             />
+            {!features.length && <p className="m-0 text-[13px] text-fg-muted">Starts when trading opens.</p>}
             <div className={`flex flex-col gap-2 ${showAll ? 'max-h-[218px] overflow-y-auto pr-2' : ''}`}>
               {listed.map(([key, value]) => (
                 <div key={key} className="grid grid-cols-[minmax(0,176px)_1fr_48px] items-center gap-2.5 text-[13px]">

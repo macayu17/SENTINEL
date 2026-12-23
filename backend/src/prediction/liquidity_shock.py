@@ -91,15 +91,22 @@ class LiquidityShockPredictor:
             Dict with probability, health_score, warning_level, features, timestamp
         """
         timestamp = market_state.get("current_time", 0.0)
+        if market_state.get("session_phase") == "PREOPEN":
+            # Orders pile up without trading, which is no guide to normal. Training skips it too.
+            return {
+                "probability": 0.0, "method": "calibrating", "horizon_seconds": 60, "stress_score": 0.0,
+                "health_score": 100.0, "warning_level": "safe", "features": {}, "timestamp": timestamp,
+            }
 
         if self.model is not None:
             if self.model_metadata.get("artifact_type") == "liquidity_stress":
                 # Same tracker the model was trained with, fed once per simulated second.
-                features, _ = self._tracker.update(observation_from_state(market_state))
+                book = observation_from_state(market_state)
+                features, _ = self._tracker.update(book)
                 names = self.model_metadata["feature_names"]
                 X = np.array([[features[f] for f in names]], dtype=np.float64)
                 method = "order_book_model"
-                self._watch_for_shock(features)
+                self._watch_for_shock(features, one_sided=not (book.bid_depth and book.ask_depth))
             else:
                 features = self.feature_extractor.extract_liquidity_features(market_state)
                 X = np.array([[features[f] for f in FEATURE_NAMES]], dtype=np.float32)
@@ -115,6 +122,7 @@ class LiquidityShockPredictor:
             }
             if self._shock_under_way and method != "calibrating":
                 stress_score = 1.0  # already happening: a fact, not a forecast
+                result.update(method="shock_rule", horizon_seconds=0)
         else:
             features, stress_score, method = self._adaptive_diagnostic(market_state)
             result = {"method": method, "horizon_seconds": 0}
@@ -131,8 +139,10 @@ class LiquidityShockPredictor:
         })
         return result
 
-    def _watch_for_shock(self, features: Dict[str, float]) -> None:
+    def _watch_for_shock(self, features: Dict[str, float], one_sided: bool) -> None:
         severity = max(features["spread_ratio"] / SHOCK_SPREAD, SHOCK_DEPTH / max(features["depth_ratio"], 1e-6))
+        if one_sided:  # nobody to buy from, or nobody to sell to: there is no spread to measure
+            severity = EXTREME
         if severity >= 1:
             self._past_limit, self._calm = self._past_limit + 1, 0
         else:

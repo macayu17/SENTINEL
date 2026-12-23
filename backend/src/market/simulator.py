@@ -1336,7 +1336,7 @@ class MarketSimulator:
             if before > 0
         ]
         return {
-            "spread_mean": mean(column("spread")),
+            "spread_mean": mean([value for value in column("spread") if value > 0]),  # 0 means no quote, not a tight one
             "spread_max": round(max(column("spread")), 6),
             "trade_rate_per_second_mean": mean(column("trade_rate_per_second")),
             "cancel_to_trade_ratio": round(self._cancel_request_count / max(1, len(self._all_trades)), 6),

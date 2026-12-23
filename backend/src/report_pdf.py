@@ -513,6 +513,12 @@ def _forecast_sentence(score: dict[str, Any]) -> str:
             f"({inside / due:.0%}, aiming for 80%).")
 
 
+def _since_the_open(path: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the pre-open, when orders pile up and there is no spread yet."""
+    opened = next((i for i, point in enumerate(path) if _float(point.get("spread")) > 0), 0)
+    return path[opened:]
+
+
 def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     replay = report.get("run_config", {}).get("replay")
     if replay:
@@ -547,10 +553,11 @@ def build_simulation_pdf(report: dict[str, Any]) -> bytes:
     def depth(point: dict[str, Any]) -> float:
         return _float(point.get("depth"))
 
-    usual_spread = median(map(spread_bps, path)) if path else 0.0
+    usual_spread = median([s for s in map(spread_bps, path) if s > 0] or [0.0])  # 0 means no quote, not a tight one
     widest = max(map(spread_bps, path), default=0.0)
-    usual_depth = median(map(depth, path)) if path else 0.0
-    thinnest = min(map(depth, path)) / usual_depth if usual_depth else 1.0
+    depths = [depth(point) for point in _since_the_open(path)] or [0.0]
+    usual_depth = median(depths)
+    thinnest = min(depths) / usual_depth if usual_depth else 1.0
     stress = [w for w in warnings if w.get("detector") == "liquidity_stress"]
     large = [w for w in warnings if w.get("detector") == "visible_liquidity"]
     peak = max(stress, key=_peak, default=None)

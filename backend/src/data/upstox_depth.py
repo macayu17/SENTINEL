@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 from typing import Any, Iterable, Optional
 
 import httpx
@@ -20,6 +21,8 @@ from ..utils.config import _reload_environment_values
 
 
 UPSTOX_FULL_QUOTE_URL = "https://api.upstox.com/v2/market-quote/quotes"
+UPSTOX_NSE_INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+UPSTOX_FULL_STREAM_LIMIT = 2_000  # instruments one V3 connection may follow in "full" mode
 
 
 class UpstoxDepthError(RuntimeError):
@@ -151,6 +154,62 @@ def normalize_depth_snapshot(
         "ask_depth_5": ask_depth,
         "depth_imbalance_5": (bid_depth - ask_depth) / total_depth,
     }
+
+
+def fetch_nse_equities(client: Optional[httpx.Client] = None) -> list[dict[str, str]]:
+    """Every ordinary NSE share Upstox lists today."""
+    try:
+        response = (client or httpx).get(UPSTOX_NSE_INSTRUMENTS_URL, timeout=60.0)
+        response.raise_for_status()
+        listed = json.loads(gzip.decompress(response.content))
+    except (httpx.HTTPError, OSError, EOFError, ValueError) as exc:
+        raise UpstoxDepthError("Cannot download the Upstox NSE instrument list.") from exc
+    return [
+        {"instrument_key": row["instrument_key"], "symbol": row["trading_symbol"], "name": row["name"]}
+        for row in listed
+        if (row.get("segment"), row.get("instrument_type"), row.get("security_type")) == ("NSE_EQ", "EQ", "NORMAL")
+    ]
+
+
+def select_daily_equities(available: list[dict[str, str]], session_date: str, *, limit: int) -> list[dict[str, str]]:
+    """A different random set each day, and the same one after a restart."""
+    return random.Random(session_date).sample(available, min(limit, len(available)))
+
+
+def normalize_v3_stream_message(
+    payload: dict[str, Any],
+    *,
+    instrument_metadata: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Rows for one decoded V3 message, and the reason for each stock left out."""
+    records: list[dict[str, Any]] = []
+    skipped: dict[str, str] = {}
+    for instrument_key, feed in payload.get("feeds", {}).items():
+        metadata = instrument_metadata.get(instrument_key)
+        if metadata is None:
+            skipped[instrument_key] = "not in today's universe"
+            continue
+        market = feed.get("fullFeed", {}).get("marketFF", {})
+        trade = market.get("ltpc", {})
+        levels = market.get("marketLevel", {}).get("bidAskQuote", [])
+        # The feed omits fields that are zero, and carries no order counts.
+        side = lambda price, size: [{"price": level.get(price, 0), "quantity": level.get(size, 0)} for level in levels]
+        try:
+            record = normalize_depth_snapshot(instrument_key, {
+                "depth": {"buy": side("bidP", "bidQ"), "sell": side("askP", "askQ")},
+                "timestamp": payload.get("currentTs"),
+                "last_trade_time": trade.get("ltt"),
+                "last_price": trade.get("ltp", 0),
+                "last_trade_quantity": trade.get("ltq", 0),
+                "volume": market.get("vtt", 0),
+                "total_buy_quantity": market.get("tbq", 0),
+                "total_sell_quantity": market.get("tsq", 0),
+            })
+        except UpstoxDepthError as exc:
+            skipped[instrument_key] = str(exc)
+            continue
+        records.append({**record, "symbol": metadata["symbol"], "name": metadata["name"]})
+    return records, skipped
 
 
 class UpstoxDepthRecorder:

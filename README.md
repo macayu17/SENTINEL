@@ -95,24 +95,24 @@ NEXT_PUBLIC_WS_URL=ws://localhost:8000
 
 ## Liquidity Depth Collection
 
-Set `UPSTOX_ANALYTICS_TOKEN` in `backend/.env`, then record read-only five-level
-depth snapshots:
+Set `UPSTOX_ANALYTICS_TOKEN` in `backend/.env`, then stream read-only five-level
+NSE order books:
 
 ```bash
 python -m pip install -r backend/requirements-upstox.txt
 python -m pip install --no-deps upstox-python-sdk==2.28.0
-python backend/scripts/record_upstox_depth.py
+python backend/scripts/record_upstox_depth.py --market-session
 ```
 
-By default the recorder loads the fixed 20-stock universe in
-`backend/config/liquidity_universe.v1.json`. It contains 7 high, 7 medium, and
-6 lower-liquidity NSE equities, ranked by median daily traded value over the
-documented 33-session measurement window. Manual `--instrument-key` arguments
-override the universe. Use `--samples 60` for a bounded check. Data is appended
-to ignored JSONL files under `backend/data/liquidity_depth/`.
+The recorder follows 2,000 ordinary NSE shares, the most one connection allows,
+drawn at random each day. `--market-session` waits for 09:15 IST and stops at
+15:30; `--dry-run` only lists the day's stocks. Rows go to ignored hourly files,
+`backend/data/liquidity_depth/DATE/upstox_full_HH.jsonl.gz`, which
+`train_stress_model.py` reads. After the close nothing is saved, because books
+no longer have both buyers and sellers.
 
-The recorder only calls Upstox's full-market-quote GET endpoint. It does not
-place, modify, or cancel orders.
+The recorder only reads the market data feed. It does not place, modify, or
+cancel orders.
 
 ## Liquidity Stress Model
 

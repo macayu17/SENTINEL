@@ -37,8 +37,9 @@ export function pct(value: unknown, digits = 0): string {
   return ok(value) ? `${(value * 100).toFixed(digits)}%` : '—';
 }
 
+/** null when there is no spread: one side has no quotes, or trading has not opened (the feed sends 0). */
 export function bps(spread: unknown, mid: unknown): number | null {
-  return ok(spread) && ok(mid) && mid > 0 ? (spread / mid) * 10_000 : null;
+  return ok(spread) && spread > 0 && ok(mid) && mid > 0 ? (spread / mid) * 10_000 : null;
 }
 
 /** Sim seconds → exchange clock, e.g. 3725.4 → "10:32:05.400"; on a replayed NSE day 60 → "10:15:00". */

@@ -125,9 +125,10 @@ async def _collect(
     token: str,
     metadata: dict[str, dict],
     writer: HourlyGzipWriter,
+    counters: dict[str, int],
     *,
     end_at: datetime | None,
-) -> dict[str, int]:
+) -> None:
     try:
         import websockets
         from google.protobuf import json_format
@@ -143,7 +144,6 @@ async def _collect(
         "method": "sub",
         "data": {"mode": "full", "instrumentKeys": list(metadata)},
     }).encode("utf-8")
-    counters = {"rows": 0, "skipped": 0}
     reconnect_delay = 5
 
     while end_at is None or datetime.now(IST) < end_at:
@@ -196,7 +196,6 @@ async def _collect(
                 break
             print(f"[feed-error] {exc}; reconnecting in {reconnect_delay}s", file=sys.stderr)
             await asyncio.sleep(reconnect_delay)
-    return counters
 
 
 def main() -> int:
@@ -235,13 +234,13 @@ def main() -> int:
         )
     metadata = {row["instrument_key"]: row for row in selected}
     writer = HourlyGzipWriter(args.output_dir)
+    counters = {"rows": 0, "skipped": 0}
     try:
         print("[info] Read-only collection active; no trading APIs are used.")
         end_at = _session_bounds(datetime.now(IST))[1] if args.market_session else None
-        counters = asyncio.run(_collect(token, metadata, writer, end_at=end_at))
+        asyncio.run(_collect(token, metadata, writer, counters, end_at=end_at))
     except KeyboardInterrupt:
         print("\n[info] Recording stopped.")
-        counters = {"rows": 0, "skipped": 0}
     finally:
         writer.close()
     print(f"[done] rows={counters['rows']} skipped={counters['skipped']}")
