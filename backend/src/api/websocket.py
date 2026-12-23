@@ -1,6 +1,9 @@
 """WebSocket connection manager for real-time market data streaming."""
 
-from typing import List
+import asyncio
+import json
+from typing import Dict, List
+
 from fastapi import WebSocket
 from ..utils.logger import get_logger
 
@@ -12,6 +15,7 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self.active_connections: List[WebSocket] = []
+        self._sending: Dict[WebSocket, asyncio.Task] = {}
 
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -19,32 +23,30 @@ class ConnectionManager:
         logger.info(f"Client connected. Total: {len(self.active_connections)}")
 
     def disconnect(self, websocket: WebSocket) -> None:
+        self._sending.pop(websocket, None)
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
-        logger.info(f"Client disconnected. Total: {len(self.active_connections)}")
+            logger.info(f"Client disconnected. Total: {len(self.active_connections)}")
 
     async def broadcast(self, data: dict) -> None:
-        """Send data to all connected clients."""
+        """Send data to every client that is keeping up.
+
+        A client still receiving an earlier update skips this one, so a viewer on a poor
+        connection sees fewer frames instead of pausing the shared simulation for everyone.
+        """
         if not self.active_connections:
             return
-
-        disconnected = []
+        text = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
         for connection in tuple(self.active_connections):
-            try:
-                await connection.send_json(data)
-            except Exception:
-                disconnected.append(connection)
+            sending = self._sending.get(connection)
+            if sending is None or sending.done():
+                self._sending[connection] = asyncio.create_task(self._send(connection, text))
 
-        if disconnected:
-            disconnected_ids = {id(connection) for connection in disconnected}
-            before_count = len(self.active_connections)
-            self.active_connections = [
-                connection
-                for connection in self.active_connections
-                if id(connection) not in disconnected_ids
-            ]
-            removed_count = before_count - len(self.active_connections)
-            logger.info(f"Removed {removed_count} disconnected clients. Total: {len(self.active_connections)}")
+    async def _send(self, websocket: WebSocket, text: str) -> None:
+        try:
+            await websocket.send_text(text)
+        except Exception:  # the client is gone
+            self.disconnect(websocket)
 
     @property
     def client_count(self) -> int:

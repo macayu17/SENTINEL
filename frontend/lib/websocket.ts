@@ -6,6 +6,7 @@ import type { MarketUpdate } from '@/types/market';
 import { getWsBaseUrl } from '@/lib/runtime-config';
 
 const MAX_RETRIES = 5;
+const HANDSHAKE_TIMEOUT_MS = 4000;
 
 function finiteNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -91,6 +92,14 @@ export function useMarketWebSocket() {
       manuallyClosedRef.current = false;
       const ws = new WebSocket(`${getWsBaseUrl()}/ws`);
       wsRef.current = ws;
+
+      // On a lossy network a handshake can hang for a minute. Drop it and try a fresh one;
+      // if the old socket opens after all, its onopen closes it.
+      setTimeout(() => {
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.CONNECTING) return;
+        wsRef.current = null;
+        connect();
+      }, HANDSHAKE_TIMEOUT_MS);
 
       ws.onopen = () => {
         if (wsRef.current !== ws) {

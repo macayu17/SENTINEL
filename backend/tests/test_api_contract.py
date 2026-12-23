@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 from backend.src.api import main as api_main
+from backend.src.api.websocket import ConnectionManager
 from backend.src.market.order import Order, OrderSide, OrderType
 from backend.src import report_pdf
 
@@ -421,3 +423,35 @@ def test_pdf_prices_show_half_cents_and_group_seconds_like_the_site():
     assert report_pdf._price(24315.05) == "24,315.05"
     assert report_pdf._axis([99.995, 100.0, 100.005]) == ["99.995", "100.000", "100.005"]
     assert report_pdf._axis([99.9, 100.0]) == ["99.90", "100.00"]
+
+
+def test_one_stalled_viewer_does_not_freeze_the_simulation_for_everyone():
+    class Viewer:
+        def __init__(self, stalled=False, gone=False):
+            self.stalled, self.gone, self.seen = stalled, gone, []
+
+        async def send_text(self, text):
+            if self.gone:
+                raise RuntimeError("socket closed")
+            while self.stalled:
+                await asyncio.sleep(0.001)
+            self.seen.append(json.loads(text)["step"])
+
+    async def run():
+        manager = ConnectionManager()
+        stalled, healthy, gone = Viewer(stalled=True), Viewer(), Viewer(gone=True)
+        manager.active_connections = [stalled, gone, healthy]
+        for step in range(5):
+            await asyncio.wait_for(manager.broadcast({"step": step}), timeout=0.5)
+            await asyncio.sleep(0.005)
+        stalled.stalled = False
+        await asyncio.sleep(0.01)
+        await manager.broadcast({"step": 5})
+        await asyncio.sleep(0.01)
+        return manager.client_count, healthy.seen, stalled.seen
+
+    count, healthy_saw, stalled_saw = asyncio.run(run())
+
+    assert healthy_saw == [0, 1, 2, 3, 4, 5]
+    assert stalled_saw == [0, 5]  # the frames it was too slow for are dropped, then it is current again
+    assert count == 2  # the closed socket was removed
