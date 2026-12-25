@@ -131,6 +131,7 @@ export interface MarketUpdate {
   replay?: Replay | null;
   agent_metrics: Record<string, AgentMetric>;
   step: number;
+  paused?: boolean;
   volatility: number;
   session_phase: string;
   activity_multiplier: number;
@@ -145,12 +146,4 @@ export interface MarketUpdate {
     mispricing_pct?: number;
     observation_noise?: number;
   } | null;
-}
-
-export interface Alert {
-  id: string;
-  message: string;
-  level: "caution" | "warning" | "critical";
-  timestamp: number;
-  dismissed: boolean;
 }

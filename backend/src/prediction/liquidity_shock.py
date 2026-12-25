@@ -158,7 +158,8 @@ class LiquidityShockPredictor:
             proba = self.model.predict_proba(X)[0]
             raw = float(proba[1]) if len(proba) > 1 else 0.0
         else:  # native LightGBM booster: predict() already returns P(shock)
-            raw = float(self.model.predict(X)[0])
+            # One row at a time: more threads would only wait for each other and keep the processor busy.
+            raw = float(self.model.predict(X, num_threads=1)[0])
         calibration = self.model_metadata.get("calibration")
         if calibration:
             return float(np.interp(raw, calibration["raw"], calibration["calibrated"]))

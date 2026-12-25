@@ -7,6 +7,8 @@ import { getWsBaseUrl } from '@/lib/runtime-config';
 
 const MAX_RETRIES = 5;
 const HANDSHAKE_TIMEOUT_MS = 4000;
+/** A fast run sends far more updates than a person can read: redraw ten times a second and keep them all. */
+const REFRESH_MS = 90;
 const SILENCE_TIMEOUT_MS = 3000; // the slowest session still sends one update a second
 
 function finiteNumber(value: unknown, fallback: number): number {
@@ -28,6 +30,7 @@ function normalizeMarketUpdate(data: Partial<MarketUpdate>): MarketUpdate {
     replay: data.replay ?? null,
     agent_metrics: data.agent_metrics ?? {},
     step: finiteNumber(data.step, 0),
+    paused: data.paused ?? false,
     volatility: finiteNumber(data.volatility, 0),
     session_phase: data.session_phase ?? 'CONTINUOUS',
     activity_multiplier: finiteNumber(data.activity_multiplier, 1),
@@ -50,7 +53,8 @@ export function useMarketWebSocket() {
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushHandleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestUpdateRef = useRef<MarketUpdate | null>(null);
+  const pendingRef = useRef<MarketUpdate[]>([]);
+  const flushedAtRef = useRef(0);
   const manuallyClosedRef = useRef(false);
 
   const setMarketData = useMarketStore((s) => s.setMarketData);
@@ -58,10 +62,11 @@ export function useMarketWebSocket() {
 
   const flushLatestUpdate = useCallback(() => {
     flushHandleRef.current = null;
-    const update = latestUpdateRef.current;
-    if (update) {
-      latestUpdateRef.current = null;
-      setMarketData(update);
+    const batch = pendingRef.current;
+    if (batch.length) {
+      pendingRef.current = [];
+      flushedAtRef.current = performance.now();
+      setMarketData(batch);
     }
   }, [setMarketData]);
 
@@ -70,7 +75,7 @@ export function useMarketWebSocket() {
       return;
     }
 
-    flushHandleRef.current = setTimeout(flushLatestUpdate, 16);
+    flushHandleRef.current = setTimeout(flushLatestUpdate, Math.max(0, REFRESH_MS - (performance.now() - flushedAtRef.current)));
   }, [flushLatestUpdate]);
 
   const cancelScheduledFlush = useCallback(() => {
@@ -122,7 +127,7 @@ export function useMarketWebSocket() {
         try {
           const data = JSON.parse(event.data) as Partial<MarketUpdate>;
           if (data.type === 'market_update') {
-            latestUpdateRef.current = normalizeMarketUpdate(data);
+            pendingRef.current.push(normalizeMarketUpdate(data));
             scheduleFlush();
             clearTimeout(silenceTimer);
             silenceTimer = setTimeout(replaceSocket, SILENCE_TIMEOUT_MS);
@@ -162,7 +167,7 @@ export function useMarketWebSocket() {
       timerRef.current = null;
     }
     cancelScheduledFlush();
-    latestUpdateRef.current = null;
+    pendingRef.current = [];
     if (wsRef.current) {
       // close() on a CONNECTING WebSocket is browser implementation-dependent
       // and can surface "closed before the connection is established", so

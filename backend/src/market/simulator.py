@@ -86,6 +86,8 @@ class MarketSimulator:
         self.initial_price = initial_price
         self.duration_seconds = duration_seconds
         self.speed_multiplier = speed_multiplier
+        self.paused = False
+        self._volatility_cache: tuple[list[float], float] = ([], 0.0)
         self.venue = venue
         self.preset = preset
         self.historical_prices = list(historical_prices or [])
@@ -1250,9 +1252,9 @@ class MarketSimulator:
         """Summarize recent aggressor flow and run-level execution counters."""
         buy_volume = 0
         sell_volume = 0
-        for timestamp, signed_qty in self._recent_volume_history:
+        for timestamp, signed_qty in reversed(self._recent_volume_history):
             if (self.current_time - timestamp) > window_seconds:
-                continue
+                break  # stored in time order: everything earlier is older still
             if signed_qty >= 0:
                 buy_volume += int(signed_qty)
             else:
@@ -1364,9 +1366,16 @@ class MarketSimulator:
         them as one-minute bars, so the number runs far below a real annualized
         volatility. The agents are tuned to it; people are shown realized_volatility.
         """
-        window = list(self._price_history)[-20:]
+        window = list(islice(reversed(self._price_history), 20))[::-1]
         if len(window) < 20:
             return 0.0
+        # Asked for on every agent wakeup, but it only changes when a new price is recorded.
+        if window != self._volatility_cache[0]:
+            self._volatility_cache = (window, self._window_volatility(window))
+        return self._volatility_cache[1]
+
+    @staticmethod
+    def _window_volatility(window: List[float]) -> float:
         log_returns = [
             math.log(after / before)
             for before, after in zip(window, window[1:])

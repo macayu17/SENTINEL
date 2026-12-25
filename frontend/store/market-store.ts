@@ -1,120 +1,27 @@
 import { create } from 'zustand';
-import type { Alert, MarketUpdate } from '@/types/market';
-
-type PriceHistoryPoint = {
-  time: number;
-  receivedAt: number;
-  price: number;
-  spread: number;
-  fundamental?: number;
-};
+import type { MarketUpdate } from '@/types/market';
 
 interface MarketStore {
   marketData: MarketUpdate | null;
-  priceHistory: PriceHistoryPoint[];
+  /** Every update since the last screen refresh, oldest first; marketData is the newest of them. */
+  batch: MarketUpdate[];
   connected: boolean;
-  alerts: Alert[];
   simulationRunning: boolean;
 
-  setMarketData: (data: MarketUpdate) => void;
+  setMarketData: (batch: MarketUpdate[]) => void;
   setConnected: (connected: boolean) => void;
-  dismissAlert: (id: string) => void;
   resetSimulationData: () => void;
   setSimulationRunning: (running: boolean) => void;
 }
 
-const MAX_PRICE_HISTORY = 240;
-const MAX_ALERTS = 20;
-
-function appendBoundedPricePoint(
-  history: PriceHistoryPoint[],
-  point: PriceHistoryPoint
-): PriceHistoryPoint[] {
-  if (history.length < MAX_PRICE_HISTORY) {
-    return [...history, point];
-  }
-  return [...history.slice(history.length - MAX_PRICE_HISTORY + 1), point];
-}
-
-function buildNextAlerts(
-  state: Pick<MarketStore, 'alerts'>,
-  data: MarketUpdate,
-  receivedAt: number
-): Alert[] {
-  const prediction = data.liquidity_prediction;
-  if (
-    !prediction ||
-    (prediction.warning_level !== 'warning' && prediction.warning_level !== 'critical')
-  ) {
-    return state.alerts;
-  }
-  const level = prediction.warning_level;
-
-  const existing = state.alerts.some(
-    (alert) => !alert.dismissed && alert.level === level
-  );
-  if (existing) {
-    return state.alerts;
-  }
-
-  const nextAlerts =
-    state.alerts.length >= MAX_ALERTS
-      ? state.alerts.slice(state.alerts.length - MAX_ALERTS + 1)
-      : [...state.alerts];
-
-  nextAlerts.push({
-    id: `alert-${receivedAt}-${level}`,
-    message: `Liquidity ${level.toUpperCase()}: Health ${prediction.health_score.toFixed(1)}% | Current stress ${(prediction.stress_score * 100).toFixed(1)}%`,
-    level,
-    timestamp: data.timestamp,
-    dismissed: false,
-  });
-  return nextAlerts;
-}
-
 export const useMarketStore = create<MarketStore>((set) => ({
   marketData: null,
-  priceHistory: [],
+  batch: [],
   connected: false,
-  alerts: [],
   simulationRunning: false,
 
-  setMarketData: (data: MarketUpdate) =>
-    set((state) => {
-      const receivedAt = Date.now();
-      const newPoint = {
-        time: data.timestamp,
-        receivedAt,
-        price: data.price,
-        spread: data.spread,
-        fundamental: data.oracle?.fundamental_value,
-      };
-      const history = appendBoundedPricePoint(state.priceHistory, newPoint);
-      const alerts = buildNextAlerts(state, data, receivedAt);
-
-      return {
-        marketData: data,
-        priceHistory: history,
-        alerts,
-      };
-    }),
-
-  setConnected: (connected: boolean) => set({ connected }),
-
-  dismissAlert: (id: string) =>
-    set((state) => ({
-      alerts: state.alerts.map((a) =>
-        a.id === id ? { ...a, dismissed: true } : a
-      ),
-    })),
-
-  resetSimulationData: () =>
-    set({
-      marketData: null,
-      priceHistory: [],
-      alerts: [],
-      simulationRunning: false,
-    }),
-
-  setSimulationRunning: (running: boolean) => set({ simulationRunning: running }),
+  setMarketData: (batch) => set({ marketData: batch.at(-1) ?? null, batch }),
+  setConnected: (connected) => set({ connected }),
+  resetSimulationData: () => set({ marketData: null, batch: [], simulationRunning: false }),
+  setSimulationRunning: (running) => set({ simulationRunning: running }),
 }));

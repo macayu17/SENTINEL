@@ -16,6 +16,47 @@ const TABS: Array<{ value: Tab; label: string }> = [
 
 const SEVERITY_COLOR: Record<string, string> = { critical: 'var(--accent)', warning: 'var(--accent)', info: 'var(--fg-muted)' };
 
+/** What each bot does, in a few words. */
+const ROLE: Record<string, string> = {
+  MarketMaker: 'Always offers to both buy and sell',
+  HFT: 'Reacts in a microsecond for tiny profits',
+  Institutional: 'Big fund splitting up large orders',
+  Retail: 'Small trader following gut feeling',
+  Informed: 'Knows roughly what the stock is worth',
+  Noise: 'Trades at random',
+  Momentum: 'Buys what is rising, sells what is falling',
+  MeanReversion: 'Bets that big moves will reverse',
+  Sentiment: 'Follows the mood of the market',
+  LiquidityTrader: 'Has to trade a set amount, whatever the price',
+  Spoofing: 'Shows large orders it plans to cancel',
+};
+
+/** The simple view: who is trading, why, and who is winning. */
+export function TradersPanel({ data }: { data: MarketUpdate | null }) {
+  const agents = groupByType(data?.agent_metrics ?? {});
+  return (
+    <Panel title="Who is trading" caption="most profitable first" flush className="flex-[1_1_560px]">
+      {agents.length ? (
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[520px]">
+            <thead><tr><th scope="col">Trader</th><th scope="col">What it does</th><th scope="col" className="num">Trades</th><th scope="col" className="num"><Term label="Profit or loss" info={TERM_GLOSSARY['Total PnL']} /></th></tr></thead>
+            <tbody>
+              {agents.map((row) => (
+                <tr key={row.type}>
+                  <td className="whitespace-nowrap font-semibold">{humanize(row.type)} <span className="font-normal text-fg-muted">× {row.count}</span></td>
+                  <td className="text-fg-muted">{ROLE[row.type] ?? ''}</td>
+                  <td className="num">{int(row.trades)}</td>
+                  <td className="num font-bold" style={{ color: row.total < 0 ? 'var(--accent)' : 'var(--fg)' }}>{signed(row.total, 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="p-4"><EmptyState>Traders appear once a session is running.</EmptyState></div>}
+    </Panel>
+  );
+}
+
 export default function ActivityPanel({ data }: { data: MarketUpdate | null }) {
   const [tab, setTab] = useState<Tab>('agents');
   const agents = groupByType(data?.agent_metrics ?? {});

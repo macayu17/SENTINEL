@@ -116,6 +116,10 @@ class SentinelAPI {
     });
   }
 
+  async setPaused(paused: boolean) {
+    return this.request<{ paused: boolean }>('/api/sandbox/pause', { method: 'PUT', body: JSON.stringify({ paused }) });
+  }
+
   async exportSimulation() {
     return this.request<Record<string, unknown>>('/api/simulation/export');
   }

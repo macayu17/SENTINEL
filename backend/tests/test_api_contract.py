@@ -62,7 +62,70 @@ def test_normal_playback_runs_ten_steps_per_second(monkeypatch):
 
     asyncio.run(api_main._run_simulation_loop(simulator))
 
-    assert delays == [0.1]
+    assert len(delays) == 1
+    assert 0.05 < delays[0] <= 0.1  # the step's own work comes out of the wait
+
+
+def test_a_slow_step_does_not_slow_the_clock_down(monkeypatch):
+    now, delays = [0.0], []
+
+    async def record_delay(seconds):
+        delays.append(round(seconds, 3))
+        now[0] += seconds
+
+    simulator = api_main.MarketSimulator([], initial_price=100, duration_seconds=4, speed_multiplier=1.0)
+    real_step = simulator.step
+
+    def slow_step():
+        now[0] += 0.03
+        return real_step()
+
+    monkeypatch.setattr(simulator, "step", slow_step)
+    monkeypatch.setattr(api_main, "_clock", lambda: now[0])
+    monkeypatch.setattr(api_main.asyncio, "sleep", record_delay)
+    try:
+        asyncio.run(api_main._run_simulation_loop(simulator))
+    finally:
+        api_main._last_simulation_report = None
+
+    assert delays == [0.07] * 4
+
+
+def test_a_paused_run_holds_still_and_keeps_viewers_connected(monkeypatch):
+    sent = []
+
+    async def broadcast(update):
+        sent.append((update["step"], update["paused"]))
+        if len(sent) == 2:
+            simulator.paused = True
+        elif len(sent) == 5:
+            simulator.paused = False
+
+    async def no_wait(_seconds):
+        pass
+
+    simulator = api_main.MarketSimulator([], initial_price=100, duration_seconds=4, speed_multiplier=1.0)
+    monkeypatch.setattr(api_main.manager, "active_connections", [object()])
+    monkeypatch.setattr(api_main.manager, "broadcast", broadcast)
+    monkeypatch.setattr(api_main.asyncio, "sleep", no_wait)
+    try:
+        asyncio.run(api_main._run_simulation_loop(simulator))
+    finally:
+        api_main._last_simulation_report = None
+
+    assert sent == [(1, False), (2, False), (2, True), (2, True), (2, True), (3, False), (4, False)]
+
+
+def test_pause_needs_a_running_session(monkeypatch):
+    client = TestClient(api_main.app)
+    simulator = api_main.MarketSimulator([], initial_price=100, duration_seconds=5)
+    monkeypatch.setattr(api_main, "simulator", simulator)
+    assert client.put("/api/sandbox/pause", json={"paused": True}).status_code == 409
+
+    simulator.running = True
+    assert client.put("/api/sandbox/pause", json={"paused": True}).json() == {"paused": True}
+    assert simulator.paused
+    assert client.put("/api/sandbox/pause", json={"paused": False}).json() == {"paused": False}
 
 
 def test_local_next_dev_ports_are_allowed_for_cors_preflight():

@@ -151,6 +151,7 @@ const API = [
   ['GET', '/api/sandbox/scenarios', 'Scenario definitions and their multipliers.'],
   ['POST', '/api/sandbox/create', 'Start a run (preset, scenario, seed, latency, informed access, speed).'],
   ['PUT', '/api/sandbox/speed', 'Change the playback speed of the running session.'],
+  ['PUT', '/api/sandbox/pause', 'Pause or resume the running session.'],
   ['POST', '/api/simulation/stop', 'Stop the run and freeze its report.'],
   ['GET', '/api/simulation/export', 'Download the full session record as JSON.'],
   ['GET', '/api/simulation/report', 'The frozen session report (JSON).'],
@@ -248,8 +249,8 @@ export default function DocsPage() {
               <li><strong>Open the simulator.</strong> Click <Link href="/start">Open simulator</Link> (or <em>try it</em> on the home page).</li>
               <li><strong>Choose a preset</strong>, the mix of bots. <em>Balanced</em> (40 bots of every non-adversarial type) is the best first run.</li>
               <li><strong>Choose a scenario</strong>, the kind of day. Start with <em>Normal session</em> to learn what calm looks like, then try <em>Liquidity shock</em> to see a crunch.</li>
-              <li><strong>Leave the rest on default</strong> for now. The seed fixes the randomness (same seed, same run); latency sets how fast orders travel; informed access lets some bots peek at the hidden fair value; speed is how fast the replay runs.</li>
-              <li><strong>Launch.</strong> The dashboard fills in within a second or two and updates every simulated second.</li>
+              <li><strong>Leave Advanced settings alone</strong> for now. The seed fixes the randomness (same seed, same run); latency sets how fast orders travel; informed access lets some bots peek at the hidden fair value; speed is how fast the replay runs.</li>
+              <li><strong>Press Start the market.</strong> The line at the top of the dashboard says in plain words what is happening. <em>Simple</em> shows the essentials, <em>Detailed</em> shows every number, and <em>Pause</em> freezes the market while you look around.</li>
               <li><strong>Stop when you like</strong> (or let it run to the close). Stopping freezes a session report you can read on screen or download as PDF or JSON.</li>
             </ol>
             <h3 className={h3}>Running it on your own computer</h3>

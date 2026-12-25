@@ -72,3 +72,36 @@ const { tapeMedians } = load('../lib/dashboard-data.ts');
 const sample = (spreadBps, depth) => ({ spreadBps, bidDepth: depth, askDepth: depth });
 assert.deepEqual(tapeMedians([sample(null, 17000), sample(null, 18000), sample(null, 18000), sample(1, 2500), sample(3, 2100)]), { spreadBps: 2, bidDepth: 2300, askDepth: 2300 });
 console.log('Spread and medians: passed (no quote, orders piled up before the open)');
+
+const { marketStory, steadyStory, SCENARIO_STORY } = load('../lib/story.ts');
+const market = (prediction, extra = {}) => ({ session_phase: 'OPEN', spread: 0.01, liquidity_prediction: prediction && { horizon_seconds: 60, stress_score: 0.07, warning_level: 'safe', method: 'order_book_model', features: {}, ...prediction }, ...extra });
+const tell = (prediction, extra, lastWarning = null) => marketStory(market(prediction, extra), { spreadRatio: 1, lastWarning });
+assert.equal(tell(null).tone, 'learning');
+assert.equal(tell({}, { session_phase: 'PREOPEN' }).title, 'Waiting for the opening bell');
+assert.equal(tell({}).title, 'The market is calm');
+assert.match(tell({}).detail, /next 60 seconds at 7%/);
+assert.match(tell({ stress_score: 0.001 }).detail, /at under 1%\.$/);
+assert.match(tell({}, {}, '09:31:01').detail, /last warning was at 09:31:01/);
+assert.equal(tell({ warning_level: 'caution', stress_score: 0.3 }).tone, 'watch');
+assert.equal(tell({ warning_level: 'warning', stress_score: 0.5 }).tone, 'danger');
+const shock = { method: 'shock_rule', warning_level: 'critical', stress_score: 1, horizon_seconds: 0 };
+assert.match(tell({ ...shock, features: { spread_ratio: 14, depth_ratio: 0.3 } }).detail, /14\.0× its usual size and only 30% of the usual orders/);
+assert.equal(tell({ ...shock, features: { spread_ratio: 1, depth_ratio: 0.9 } }).title, 'The shock is passing');
+assert.equal(tell({ ...shock, features: { spread_ratio: 2, depth_ratio: 0.79 } }).title, 'The shock is passing'); // one tick wider is not a second shock
+assert.match(tell({ ...shock, features: {} }, { spread: 0 }).title, /one side of the market is empty/);
+assert.equal(Object.keys(SCENARIO_STORY).length, 7);
+const says = (tone, title, detail = '') => ({ tone, title, detail });
+const nervous = { story: says('watch', 'Nervous', '30%'), since: 1000 };
+assert.equal(steadyStory(null, says('calm', 'Calm'), 1000).since, 1000);
+assert.equal(steadyStory(nervous, says('calm', 'Calm'), 1500), nervous); // a flicker below the line does not flash by
+assert.equal(steadyStory(nervous, says('calm', 'Calm'), 3500).story.title, 'Calm');
+assert.equal(steadyStory(nervous, says('danger', 'Shock'), 1001).story.title, 'Shock'); // worse news is never held back
+assert.deepEqual(steadyStory(nervous, says('watch', 'Nervous', '35%'), 1200), { story: says('watch', 'Nervous', '35%'), since: 1000 });
+
+const { appendUpdates } = load('../lib/dashboard-data.ts');
+const tick = (timestamp, price) => ({ timestamp, price, spread: 0.01, order_book: { bids: [], asks: [] }, liquidity_prediction: null });
+const three = appendUpdates([], [tick(1, 100), tick(2, 101), tick(3, 99)]);
+assert.deepEqual(three.map((s) => s.price), [100, 101, 99]); // a busy screen still records every second
+assert.equal(appendUpdates(three, [tick(3, 99)]), three); // a paused run repeats its last update
+assert.deepEqual(appendUpdates(three, [tick(1, 50)]).map((s) => s.price), [50]); // a new run restarts the clock
+console.log('Plain-English story and session tape: passed');

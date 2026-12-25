@@ -12,7 +12,7 @@ class StubBooster:
     def __init__(self):
         self.last_shape = None
 
-    def predict(self, features):
+    def predict(self, features, num_threads=None):
         self.last_shape = features.shape
         return np.asarray([0.8])
 

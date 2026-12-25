@@ -11,6 +11,7 @@ import { loadRunMeta } from '@/lib/run-meta';
 import type { SimulationReport } from '@/types/api';
 
 const MAX_CANDLES = 120;
+const MAX_LARGE_ROWS = 300;
 
 const TERMS: Array<[string, string]> = [
   ['Spread (bps)', 'Best ask minus best bid, divided by the mid price, in basis points (1 bp = 0.01%).'],
@@ -149,17 +150,17 @@ export default function SessionReportPage() {
   const maxSpread = derived.spreadBps[derived.maxSpreadIndex] ?? 0;
   const minDepth = path[derived.minDepthIndex]?.depth ?? 0;
   const maxPnl = Math.max(1, ...derived.groups.map((g) => Math.abs(g.total)));
-  const detectors = report.warning_timeline.slice(0, 300);
+  const stressChanges = report.warning_timeline.filter((w) => w.detector === 'liquidity_stress');
   const largeFlags = report.warning_timeline.filter((w) => w.detector === 'visible_liquidity');
 
   const summary = [
-    `The mid moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${elapsed} of ${replay ? 'replayed' : 'simulated'} trading.`,
+    `The price moved ${signed(change * 100, 2, '%')} from ${num(open, 3)} to ${num(close, 3)} over ${elapsed} of ${replay ? 'replayed' : 'simulated'} trading.`,
     peak
-      ? `Liquidity stress peaked at ${num(peakScore(peak))} (${String(peak.warning_level)}) at ${peakTime(peak)}, across ${report.warning_timeline.length} detector transition${report.warning_timeline.length === 1 ? '' : 's'}.`
-      : 'The liquidity detector never left the safe band.',
-    `The widest spread was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the session median)` : ''} at ${clock(path[derived.maxSpreadIndex]?.timestamp)}, and visible depth bottomed at ${int(minDepth)}${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of median)` : ''}.`,
-    largeFlags.length ? `${largeFlags.length} large visible level${largeFlags.length === 1 ? ' was' : 's were'} flagged.` : '',
-    `${int(flow.summary.fills)} trades from ${int(flow.summary.submitted)} orders, a ${num(flow.summary.match_rate, 0)}% match rate.`,
+      ? `Liquidity stress peaked at ${num(peakScore(peak))} out of 1.00 (${String(peak.warning_level)}) at ${peakTime(peak)}.`
+      : 'SENTINEL raised no liquidity warning: the market stayed safe throughout.',
+    `At its widest, the gap between buyers and sellers was ${num(maxSpread, 1)} bps${derived.medianSpread ? ` (${num(maxSpread / derived.medianSpread, 1)}× the usual gap)` : ''} at ${clock(path[derived.maxSpreadIndex]?.timestamp)}, and at the thinnest moment ${int(minDepth)} shares were waiting${derived.medianDepth ? ` (${pct(minDepth / derived.medianDepth)} of the usual amount)` : ''}.`,
+    largeFlags.length ? `${largeFlags.length} unusually large order${largeFlags.length === 1 ? ' was' : 's were'} flagged.` : '',
+    `The bots made ${int(flow.summary.fills)} trades from ${int(flow.summary.submitted)} orders.`,
   ].filter(Boolean).join(' ');
 
   return (
@@ -230,30 +231,14 @@ export default function SessionReportPage() {
         )}
 
         <div className="flex flex-wrap items-stretch gap-3.5">
-          <Card id="detectors" title="Warnings" aside={report.warning_timeline.length > detectors.length ? `first ${detectors.length} of ${report.warning_timeline.length}` : `${detectors.length} transitions`} className="flex-[1_1_520px]">
-            {detectors.length ? (
-              <div className="max-h-[420px] overflow-auto">
-                <table className="data-table min-w-[420px]">
-                  <thead><tr><th scope="col">Time</th><th scope="col">Detector</th><th scope="col">Changed to</th><th scope="col" className="num">Score</th></tr></thead>
-                  <tbody>
-                    {detectors.map((row, index) => {
-                      const stress = row.detector === 'liquidity_stress';
-                      const level = String(row.warning_level ?? '');
-                      return (
-                        <tr key={`${row.timestamp}-${index}`}>
-                          <td className="text-fg-muted">{clock(cell(row.timestamp))}</td>
-                          <td>{stress ? 'Liquidity stress' : 'Large order'}</td>
-                          <td className="font-semibold" style={{ color: stress ? LEVEL_COLOR[level] : 'var(--accent)' }}>
-                            {stress ? humanize(level) : `${humanize(String(row.side ?? ''))} ${int(cell(row.estimated_size))} shares`}
-                          </td>
-                          <td className="num">{stress ? num(cell(row.stress_score)) : num(cell(row.confidence))}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : <p className="m-0 text-[13px] text-fg-muted">No detector crossed a warning threshold during this run.</p>}
+          <Card id="detectors" title="Warnings" aside="liquidity stress" className="flex-[1_1_520px]">
+            {stressChanges.length ? <WarningTable rows={stressChanges} clock={clock} /> : <p className="m-0 text-[13px] text-fg-muted">No liquidity warning was raised during this run.</p>}
+            {largeFlags.length > 0 && (
+              <details className="border-t border-line pt-2.5">
+                <summary className="cursor-pointer text-[13px] text-fg-muted hover:text-fg">{int(largeFlags.length)} unusually large order{largeFlags.length === 1 ? '' : 's'} flagged{largeFlags.length > MAX_LARGE_ROWS ? `, first ${MAX_LARGE_ROWS} listed` : ''}</summary>
+                <WarningTable rows={largeFlags.slice(0, MAX_LARGE_ROWS)} clock={clock} />
+              </details>
+            )}
           </Card>
           <Card id="accounting" title="Orders and execution" className="flex-[1_1_380px]">
             <Pairs rows={[
@@ -328,6 +313,33 @@ export default function SessionReportPage() {
           </dl>
         </Card>
       </main>
+    </div>
+  );
+}
+
+/** One row per change; stress rows also say how long the level lasted. */
+function WarningTable({ rows, clock }: { rows: SimulationReport['warning_timeline']; clock: (seconds: unknown) => string }) {
+  return (
+    <div className="max-h-[360px] overflow-auto">
+      <table className="data-table min-w-[420px]">
+        <thead><tr><th scope="col">From</th><th scope="col">Until</th><th scope="col">Warning</th><th scope="col" className="num">Score</th></tr></thead>
+        <tbody>
+          {rows.map((row, index) => {
+            const stress = row.detector === 'liquidity_stress';
+            const level = String(row.warning_level ?? '');
+            return (
+              <tr key={`${row.timestamp}-${index}`}>
+                <td className="text-fg-muted">{clock(cell(row.timestamp))}</td>
+                <td className="text-fg-muted">{row.until == null ? '—' : clock(cell(row.until))}</td>
+                <td className="font-semibold" style={{ color: stress ? LEVEL_COLOR[level] : 'var(--accent)' }}>
+                  {stress ? humanize(level) : `${humanize(String(row.side ?? ''))} ${int(cell(row.estimated_size))} shares`}
+                </td>
+                <td className="num">{num(stress ? peakScore(row) : cell(row.confidence))}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

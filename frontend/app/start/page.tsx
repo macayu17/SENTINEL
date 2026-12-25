@@ -7,6 +7,7 @@ import { Meter, Segmented, StatusDot, Switch } from '@/components/ui/primitives'
 import { api, type HistoricalDataset, type LatencyMode, type SandboxPreset, type SandboxScenario } from '@/lib/api-client';
 import { dayLabel, humanize, num } from '@/lib/format';
 import { saveRunMeta } from '@/lib/run-meta';
+import { SCENARIO_STORY } from '@/lib/story';
 import { getApiBaseUrl } from '@/lib/runtime-config';
 import { useMarketStore } from '@/store/market-store';
 
@@ -29,6 +30,18 @@ const total = (preset: SandboxPreset) => Object.values(preset.agents).reduce((su
 /** Slow enough to watch each 15-minute forecast come due: a trading day in about three minutes. */
 const REPLAY_SPEED = '0.2';
 const FULL_DAY_MINUTES = 345;
+
+/** The scenario that shows what SENTINEL is for. */
+const SHOWCASE = 'liquidity_shock';
+
+const CROWD: Record<string, string> = {
+  minimal: 'A small, quiet market',
+  balanced: 'A realistic mix of traders',
+  institutional: 'More big funds',
+  stress_test: 'A crowded, busy market',
+};
+
+const choice = (on: boolean) => `flex flex-col gap-1 rounded-[10px] border p-3.5 text-left transition-colors ${on ? 'border-accent bg-accent-wash' : 'border-line bg-ink hover:border-line-dim'}`;
 
 const times = (value: number) => `${num(value, value % 1 ? 2 : 1)}×`;
 
@@ -153,14 +166,32 @@ export default function StartPage() {
 
   return (
     <div className="min-h-screen bg-ink text-fg [font-variant-numeric:tabular-nums]">
-      <AppHeader context={<span className="text-fg-muted">New simulation session</span>} actions={<StatusDot live={backend === 'ready' || backend === 'running'} label={status} />} />
+      <AppHeader context={<span className="text-fg-muted">New session</span>} actions={<StatusDot live={backend === 'ready' || backend === 'running'} label={status} />} />
 
       <main className="mx-auto flex max-w-[1320px] flex-wrap items-start gap-4 px-4 pb-14 pt-7 sm:px-6">
         <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-4">
           <div className="flex flex-col gap-1 pb-2">
-            <h1 className="m-0 font-display text-[34px] font-semibold leading-tight tracking-[-0.02em]">Configure a run</h1>
-            <p className="m-0 text-[15px] text-fg-muted">Pick who trades and what goes wrong. The same seed reproduces the same run.</p>
+            <h1 className="m-0 font-display text-[34px] font-semibold leading-tight tracking-[-0.02em]">Set up a market</h1>
+            <p className="m-0 text-[15px] text-fg-muted">Pick what happens and who trades, then press start. Everything else is already set.</p>
           </div>
+
+          <Section id="scenario" title="What happens">
+            <div role="radiogroup" aria-labelledby="scenario" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' }}>
+              {scenarios.map((item) => {
+                const on = item.name === scenario;
+                return (
+                  <button key={item.name} type="button" role="radio" aria-checked={on} onClick={() => setScenario(item.name)} className={choice(on)}>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-[15px] font-semibold">{item.label}</span>
+                      {item.name === SHOWCASE && <span className="rounded-md bg-accent-chip px-2 py-0.5 text-[11px] font-semibold text-accent">Best demo</span>}
+                    </span>
+                    <span className="text-[13px] text-fg-muted">{SCENARIO_STORY[item.name]?.summary ?? item.description}</span>
+                  </button>
+                );
+              })}
+              {!scenarios.length && <p className="m-0 text-fg-muted">{backend === 'offline' ? 'Scenarios load once the simulator is running.' : 'Loading scenarios…'}</p>}
+            </div>
+          </Section>
 
           <Section id="preset" title="Who trades">
             <div role="radiogroup" aria-labelledby="preset" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))' }}>
@@ -168,10 +199,10 @@ export default function StartPage() {
                 const on = key === preset;
                 return (
                   <button key={key} type="button" role="radio" aria-checked={on} onClick={() => pickPreset(key)}
-                    className={`flex flex-col gap-0.5 rounded-[10px] border p-3.5 text-left transition-colors ${on ? 'border-accent bg-accent-wash' : 'border-line bg-ink hover:border-line-dim'}`}>
+                    className={choice(on)}>
                     <span className="font-semibold">{item.name}</span>
-                    <span className="font-display text-[26px] font-semibold leading-tight">{total(item)} agents</span>
-                    <span className="text-xs text-fg-muted">{humanize(item.latency)} latency{item.oracle ? ', oracle on' : ''}</span>
+                    <span className="font-display text-[26px] font-semibold leading-tight">{total(item)} bots</span>
+                    <span className="text-xs text-fg-muted">{CROWD[key] ?? item.description}</span>
                   </button>
                 );
               })}
@@ -179,39 +210,12 @@ export default function StartPage() {
             </div>
           </Section>
 
-          <Section id="scenario" title="What happens" aside="multipliers against a normal session">
-            <div className="overflow-x-auto">
-              <table role="radiogroup" aria-labelledby="scenario" className="data-table min-w-[680px]">
-                <thead><tr><th scope="col">Scenario</th><th scope="col" className="num">Spread</th><th scope="col" className="num">Volatility</th><th scope="col" className="num whitespace-nowrap">Book depth</th><th scope="col" className="num whitespace-nowrap">Order life</th><th scope="col">What to expect</th></tr></thead>
-                <tbody>
-                  {scenarios.map((item) => {
-                    const on = item.name === scenario;
-                    return (
-                      <tr key={item.name} role="radio" aria-checked={on} tabIndex={0} onClick={() => setScenario(item.name)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setScenario(item.name); } }}
-                        className="cursor-pointer -outline-offset-2" style={{ background: on ? 'var(--accent-wash)' : undefined }}>
-                        <td>
-                          <span className="flex items-center gap-2.5">
-                            <span aria-hidden="true" className="inline-flex size-3.5 flex-none items-center justify-center rounded-full border-[1.5px]" style={{ borderColor: on ? 'var(--accent)' : 'var(--line-dim)' }}>
-                              <span className="size-1.5 rounded-full" style={{ background: on ? 'var(--accent)' : 'transparent' }} />
-                            </span>
-                            <span className="whitespace-nowrap font-semibold">{item.label}</span>
-                          </span>
-                        </td>
-                        <td className="num">{times(item.spread_multiplier)}</td>
-                        <td className="num">{times(item.oracle_sigma_multiplier)}</td>
-                        <td className="num">{times(item.seed_depth_multiplier)}</td>
-                        <td className="num">{num(item.order_ttl_seconds, 0)} s</td>
-                        <td className="text-fg-muted">{item.description}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Section>
-
-          <Section id="params" title="Run settings">
+          <details className="group rounded-panel bg-ink-2">
+            <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-2 rounded-panel p-[18px] [&::-webkit-details-marker]:hidden">
+              <span className="text-[15px] font-semibold"><span aria-hidden="true" className="mr-2 inline-block text-fg-muted transition-transform group-open:rotate-90">›</span>Advanced settings</span>
+              <span className="text-xs text-fg-muted">price, seed, speed, latency and hidden value</span>
+            </summary>
+            <div className="flex flex-col gap-3 px-[18px] pb-[18px]">
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))' }}>
               <label className="flex flex-col gap-1.5 text-xs text-fg-muted">Initial price
                 <input className="field" type="number" min="0.01" step="0.01" value={initialPrice} onChange={(e) => setInitialPrice(e.target.value)} />
@@ -236,7 +240,13 @@ export default function StartPage() {
               </span>
               <Switch label="Fundamental value oracle" checked={oracle} onChange={setOracle} />
             </div>
-          </Section>
+            {selectedScenario && (
+              <p className="m-0 border-t border-line pt-3.5 text-[13px] text-fg-muted">
+                {selectedScenario.label} against a normal session: spread {times(selectedScenario.spread_multiplier)}, volatility {times(selectedScenario.oracle_sigma_multiplier)}, book depth {times(selectedScenario.seed_depth_multiplier)}, orders live {num(selectedScenario.order_ttl_seconds, 0)} s.
+              </p>
+            )}
+            </div>
+          </details>
           <Section id="historical" title="Replay real prices" aside="optional">
             <p className="m-0 max-w-[70ch] text-[13px] text-fg-muted">Upload an NSE chart or quote-history CSV, up to 2 MB. Prices replay oldest first while the agents and your scenario trade around them. With one-minute prices, a model also forecasts the next 15 minutes as the day unfolds.</p>
             <div className="flex flex-wrap items-center gap-3">
@@ -267,10 +277,8 @@ export default function StartPage() {
           <h2 id="summary" className="m-0 text-[15px] font-semibold">Your run</h2>
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
             {[
-              ['Population', selected ? `${selected.name}, ${total(selected)} agents` : '—'],
+              ['Traders', selected ? `${selected.name}, ${total(selected)} bots` : '—'],
               ['Scenario', selectedScenario?.label ?? humanize(scenario)],
-              ['Latency', humanize(latency)],
-              ['Oracle', oracle ? 'On' : 'Off'],
               ['Prices', dataset ? [dataset.symbol, historicalDay && dayLabel(historicalDay)].filter(Boolean).join(', ') : 'Simulated'],
               ['Seed', seed.trim() || 'Random'],
             ].map(([label, value]) => (
@@ -278,7 +286,7 @@ export default function StartPage() {
             ))}
           </dl>
           <div className="flex flex-col gap-1.5 border-t border-line pt-3">
-            <span className="text-xs text-fg-muted">Agents</span>
+            <span className="text-xs text-fg-muted">Bots in this market</span>
             {composition.map(([type, count]) => (
               <div key={type} className="grid grid-cols-[120px_1fr_36px] items-center gap-2.5 text-[13px]">
                 <span className="truncate">{humanize(type)}</span>
@@ -293,11 +301,11 @@ export default function StartPage() {
           {selectedScenario && selectedScenario.institutional_multiplier !== 1 && (
             <p className="m-0 text-[13px] text-fg-muted">Institutional activity × {num(selectedScenario.institutional_multiplier, 2)} in this scenario.</p>
           )}
-          {backend === 'running' && <p className="m-0 text-[13px] text-fg-muted">A session is already running. Launching replaces it.</p>}
+          {backend === 'running' && <p className="m-0 text-[13px] text-fg-muted">A session is already running. Starting a new one replaces it.</p>}
           {error && <p role="alert" className="m-0 text-[13px] text-alert-fg">{error}</p>}
           <button type="button" onClick={launch} disabled={launching || backend === 'offline' || !selected}
             className="btn btn-accent min-h-12 text-[15px]">
-            {launching ? 'Launching…' : 'Launch session'}
+            {launching ? 'Starting…' : 'Start the market'}
           </button>
         </aside>
       </main>

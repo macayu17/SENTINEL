@@ -5,6 +5,7 @@ from math import sqrt
 from typing import Optional
 import asyncio
 import secrets
+import time
 
 import numpy as np
 from pydantic import BaseModel
@@ -39,6 +40,8 @@ _warning_states: dict[str, tuple] = {}
 _last_simulation_report: Optional[dict] = None
 _historical_datasets: dict[str, HistoricalDataset] = {}
 
+_clock = time.perf_counter
+PAUSED_REFRESH_SECONDS = 0.25  # viewers reconnect after three silent seconds
 MAX_WARNING_EVENTS = 500
 MAX_HISTORICAL_CSV_BYTES = 2 * 1024 * 1024
 MAX_HISTORICAL_DATASETS = 20
@@ -348,6 +351,18 @@ async def set_sandbox_speed(request: SpeedRequest):
     return {"speed": simulator.speed_multiplier}
 
 
+class PauseRequest(BaseModel):
+    paused: bool
+
+
+@app.put("/api/sandbox/pause")
+async def set_sandbox_pause(request: PauseRequest):
+    if simulator is None or not simulator.running:
+        raise HTTPException(status_code=409, detail="No active simulation")
+    simulator.paused = request.paused
+    return {"paused": simulator.paused}
+
+
 # ── WebSocket ───────────────────────────────────────────────────────────────
 
 
@@ -390,6 +405,7 @@ def _build_market_update(
         "step": state["step"],
         "volatility": active_simulator.realized_volatility(),
         "speed": active_simulator.speed_multiplier,
+        "paused": active_simulator.paused,
         "session_phase": state["session_phase"],
         "activity_multiplier": state["activity_multiplier"],
         "scenario": state["scenario"],
@@ -409,8 +425,15 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
     global _sim_task
     sim.running = True
     logger.info("Simulation loop started")
+    due = _clock()
+    update = None
     try:
         while sim.running and sim.current_time < sim.duration_seconds:
+            if sim.paused and update:
+                await manager.broadcast({**update, "paused": True})
+                await asyncio.sleep(PAUSED_REFRESH_SECONDS)
+                due = _clock()
+                continue
             state = sim.step()
             liquidity_prediction = liquidity_predictor.predict(state)
             large_order_detection = large_order_detector.detect(state)
@@ -420,7 +443,7 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
                 liquidity_prediction=liquidity_prediction,
                 large_order_detection=large_order_detection,
             )
-            if manager.client_count:
+            if manager.client_count or sim.paused:
                 agent_metrics = {
                     agent.agent_id: {
                         field: value
@@ -429,15 +452,20 @@ async def _run_simulation_loop(sim: MarketSimulator) -> None:
                     }
                     for agent in sim.agents
                 }
-                await manager.broadcast(_build_market_update(
+                update = _build_market_update(
                     state=state,
                     liquidity_prediction=liquidity_prediction,
                     large_order_detection=large_order_detection,
                     agent_metrics=agent_metrics,
                     active_simulator=sim,
                     nse_forecast=nse_forecast,
-                ))
-            await asyncio.sleep(0.1 / _clamp_simulation_speed(sim.speed_multiplier))
+                )
+                await manager.broadcast(update)
+            # Wait for the next step's due time, so a slow step does not stretch the clock.
+            # A run that cannot keep up may recover one step, never sprint through a backlog.
+            interval = 0.1 / _clamp_simulation_speed(sim.speed_multiplier)
+            due = max(due + interval, _clock() - interval)
+            await asyncio.sleep(max(0.001, due - _clock()))
 
         if sim.running:  # reached the session close on its own
             _finalize_report(sim)

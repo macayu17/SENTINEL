@@ -256,7 +256,11 @@ class OrderBook:
         level_map: Dict[float, int] = {}
         for order in orders:
             price = round(order.price, 2)
-            level_map[price] = level_map.get(price, 0) + order.displayed_quantity
+            # Order.displayed_quantity written out: this runs for every order on every agent wakeup.
+            size = order.quantity - order.filled_quantity
+            if 0 < order.display_quantity < order.quantity and order.display_quantity < size:
+                size = order.display_quantity
+            level_map[price] = level_map.get(price, 0) + size
             if len(level_map) >= levels:
                 break
         return level_map

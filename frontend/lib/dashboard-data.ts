@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { aggregateCandles, type Candle } from '@/lib/candles';
 import { bookStats, bps, median } from '@/lib/format';
 import { useMarketStore } from '@/store/market-store';
+import type { MarketUpdate } from '@/types/market';
 
 /** One row per market_update, keyed by simulated time. */
 export interface TapeSample {
@@ -24,44 +25,42 @@ export interface TapeSample {
 const MAX_SAMPLES = 1_800;
 const FLOW_WINDOW_SECONDS = 10;
 
+/** Adds each new update to the tape. Repeats are dropped, and an earlier time means a new run has started. */
+export function appendUpdates(tape: TapeSample[], updates: MarketUpdate[]): TapeSample[] {
+  let next = tape;
+  for (const update of updates) {
+    const last = next.at(-1);
+    if (last && update.timestamp === last.t) continue;
+    if (last && update.timestamp < last.t) next = [];
+    const previous = next.at(-1);
+    const book = bookStats(update.order_book);
+    const buy10 = update.order_flow?.buy_volume ?? 0;
+    const sell10 = update.order_flow?.sell_volume ?? 0;
+    const dt = previous ? Math.min(FLOW_WINDOW_SECONDS, update.timestamp - previous.t) : 0;
+    if (next === tape) next = tape.slice();
+    next.push({
+      t: update.timestamp,
+      price: update.price,
+      spreadBps: bps(update.spread, update.price),
+      bidDepth: book.bidDepth,
+      askDepth: book.askDepth,
+      buy10,
+      sell10,
+      fills: update.order_flow?.fills ?? 0,
+      level: update.liquidity_prediction?.warning_level ?? 'safe',
+      volume: ((buy10 + sell10) * dt) / FLOW_WINDOW_SECONDS,
+    });
+  }
+  return next.length > MAX_SAMPLES ? next.slice(-MAX_SAMPLES) : next;
+}
+
 /** Accumulates the live feed into a rolling tape; clears when the run resets. */
 export function useSessionTape(): TapeSample[] {
-  const marketData = useMarketStore((state) => state.marketData);
+  const batch = useMarketStore((state) => state.batch);
   const [tape, setTape] = useState<TapeSample[]>([]);
-
   useEffect(() => {
-    if (!marketData) {
-      setTape([]);
-      return;
-    }
-    setTape((previous) => {
-      const last = previous.at(-1);
-      if (last && marketData.timestamp <= last.t) {
-        // A new run restarts the clock; anything else is a duplicate frame.
-        return marketData.timestamp < last.t ? [] : previous;
-      }
-      const book = bookStats(marketData.order_book);
-      const buy10 = marketData.order_flow?.buy_volume ?? 0;
-      const sell10 = marketData.order_flow?.sell_volume ?? 0;
-      const dt = last ? Math.min(FLOW_WINDOW_SECONDS, marketData.timestamp - last.t) : 0;
-      const sample: TapeSample = {
-        t: marketData.timestamp,
-        price: marketData.price,
-        spreadBps: bps(marketData.spread, marketData.price),
-        bidDepth: book.bidDepth,
-        askDepth: book.askDepth,
-        buy10,
-        sell10,
-        fills: marketData.order_flow?.fills ?? 0,
-        level: marketData.liquidity_prediction?.warning_level ?? 'safe',
-        volume: ((buy10 + sell10) * dt) / FLOW_WINDOW_SECONDS,
-      };
-      const next = previous.length >= MAX_SAMPLES ? previous.slice(previous.length - MAX_SAMPLES + 1) : previous.slice();
-      next.push(sample);
-      return next;
-    });
-  }, [marketData]);
-
+    setTape((previous) => (batch.length ? appendUpdates(previous, batch) : []));
+  }, [batch]);
   return tape;
 }
 
