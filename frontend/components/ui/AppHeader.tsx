@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-// Optional nav link that only a developer machine sets, as "Label|/path" in .env.local.
-const [localLabel, localHref] = (process.env.NEXT_PUBLIC_LOCAL_LINK ?? '').split('|');
+// AURORA's recorded sessions, a separate static site served at /aurora (see next.config.mjs).
+// A developer machine can point this elsewhere, as "Label|/path" in .env.local.
+const [localLabel, localHref] = (process.env.NEXT_PUBLIC_LOCAL_LINK ?? 'AURORA|/aurora').split('|');
 
-/** Renders the developer-machine link, or nothing in the public build. */
+/** A plain anchor: /aurora is not a page of this app, so it needs a full page load. */
 export function LocalNavLink({ className = 'btn' }: { className?: string }) {
-  return localHref ? <Link href={localHref} className={className}>{localLabel}</Link> : null;
+  return localHref ? <a href={localHref} className={className}>{localLabel}</a> : null;
 }
 
 /** Top bar for the internal screens: wordmark, context on the left, actions on the right. */
