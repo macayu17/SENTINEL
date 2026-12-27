@@ -124,6 +124,7 @@ export function useMarketWebSocket() {
       };
 
       ws.onmessage = (event) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send('ok'); // lets the server skip ahead when this link is slow
         try {
           const data = JSON.parse(event.data) as Partial<MarketUpdate>;
           if (data.type === 'market_update') {

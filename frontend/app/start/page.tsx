@@ -270,6 +270,7 @@ export default function StartPage() {
             {dataset && <p role="status" className="m-0 max-w-[70ch] text-[13px] text-fg-2">{historicalDay
               ? `This run replays ${dataset.symbol} on ${dayLabel(historicalDay)}, one real minute per step. The model may use earlier days in the file, never later prices. At ${REPLAY_SPEED}× a full day takes about three minutes.`
               : 'This run replays the imported prices and ends with the last row.'}</p>}
+            {dataset && dataset.days.length === 0 && <p role="note" className="m-0 max-w-[70ch] text-[13px] text-alert-fg">{`This file has ${dataset.points} prices and no full minute-by-minute day, so the replay is over after ${dataset.points - 1} steps and there is no 15-minute forecast. Use a file with one-minute prices for the full demo.`}</p>}
           </Section>
         </div>
 

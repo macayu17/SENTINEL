@@ -371,7 +371,8 @@ async def websocket_endpoint(websocket: WebSocket):
     await manager.connect(websocket)
     try:
         while True:
-            await websocket.receive_text()  # clients only listen; this just waits for disconnect
+            await websocket.receive_text()  # a viewer only ever says it received an update
+            manager.confirm(websocket)
     except WebSocketDisconnect:
         pass
     finally:

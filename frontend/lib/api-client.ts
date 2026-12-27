@@ -16,10 +16,10 @@ export type {
   SimulationReport,
 } from '@/types/api';
 
-// For reads only. On a lossy network one request can hang while a fresh one is answered at
+// For requests that are safe to repeat: reads and the CSV import. On a lossy network one request can hang while a fresh one is answered at
 // once. The last try has no time limit, so a slow answer still arrives.
-async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
-  for (const limit of [5000, 5000]) {
+async function fetchWithRetry(url: string, init?: RequestInit, limitMs = 5000): Promise<Response> {
+  for (const limit of [limitMs, limitMs]) {
     try {
       const response = await fetch(url, { ...init, signal: AbortSignal.timeout(limit) });
       return new Response(await response.blob(), response);
@@ -31,19 +31,14 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
 }
 
 class SentinelAPI {
-  async request<T>(path: string, options?: RequestInit): Promise<T> {
+  async request<T>(path: string, options?: RequestInit, retryAfterMs?: number): Promise<T> {
     const baseUrl = getApiBaseUrl();
     const url = `${baseUrl}${path}`;
     let response: Response;
 
     try {
-      response = await (options?.method ? fetch : fetchWithRetry)(url, {
-        ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          ...options?.headers,
-        },
-      });
+      const init = { ...options, headers: { 'Content-Type': 'application/json', ...options?.headers } };
+      response = await (options?.method && !retryAfterMs ? fetch(url, init) : fetchWithRetry(url, init, retryAfterMs));
     } catch {
       throw new Error(
         `Backend unavailable at ${baseUrl}. Start it with: py -3.11 -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000`,
@@ -90,7 +85,7 @@ class SentinelAPI {
   async importHistoricalCsv(file: File) {
     return this.request<HistoricalDataset>(`/api/historical/import?filename=${encodeURIComponent(file.name)}`, {
       method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file,
-    });
+    }, 10_000);
   }
 
   async createSandbox(config: SandboxCreateRequest) {
