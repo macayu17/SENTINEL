@@ -38,6 +38,7 @@ logger = get_logger("simulator")
 STOP_TRIGGER_LATENCY_SECONDS = 0.0005
 LIQUIDITY_SHOCK_TRIGGER_FRACTION = 0.35
 LIQUIDITY_SHOCK_RECOVERY_UPDATES = 20.0
+LIQUIDITY_AFTERSHOCK_GAP = (45, 90)  # seconds from one shock to the next
 VOLATILITY_NEWS_MOVE = 0.003  # fair-value move announced with each volatility impulse
 VENUE_LEVELS = 10          # price levels the venue ladder maintains on each side
 VENUE_LEVEL_SIZE = 350     # target resting size per venue level
@@ -185,6 +186,8 @@ class MarketSimulator:
             else None
         )
         self._liquidity_shock_trigger_time = None
+        self._next_liquidity_shock = self._liquidity_shock_trigger()
+        self._aftershock_rng = random.Random(f"{effective_seed}:aftershocks")  # its own stream, so agents draw the same numbers
         self._liquidity_shock_baseline_depth = 0
         self._liquidity_shock_baseline_spread = 0.0
         self._last_session_phase = self._session_profile()[0]
@@ -345,16 +348,13 @@ class MarketSimulator:
         return removed
 
     def _apply_liquidity_shock(self) -> bool:
-        event_key = "liquidity_shock"
-        if (
-            self.current_time < self._liquidity_shock_trigger()
-            or event_key in self._scenario_events_triggered
-            or self._liquidity_shock_side is None
-        ):
+        if self._liquidity_shock_side is None or self.current_time < self._next_liquidity_shock:
             return False
 
-        self._scenario_events_triggered.add(event_key)
+        if self._liquidity_shock_trigger_time is not None:  # an aftershock can hit either side
+            self._liquidity_shock_side = self._aftershock_rng.choice((OrderSide.BUY, OrderSide.SELL))
         self._liquidity_shock_trigger_time = self.current_time
+        self._next_liquidity_shock = self.current_time + self._aftershock_rng.randint(*LIQUIDITY_AFTERSHOCK_GAP)
         self._liquidity_shock_baseline_depth = self.order_book.get_total_depth(levels=10)
         self._liquidity_shock_baseline_spread = float(self.order_book.spread or 0.01)
         sweep_side = self._liquidity_shock_side

@@ -12,8 +12,8 @@ export const SCENARIO_STORY: Record<string, { summary: string; watch: string }> 
     watch: 'Nothing trades for about the first 90 seconds. The opening is rough, so expect a few warnings.',
   },
   liquidity_shock: {
-    summary: 'One minute in, buyers and sellers suddenly pull their orders. Then the market recovers.',
-    watch: 'At 09:31:00 the orders vanish, the gap widens and stress jumps to critical.',
+    summary: 'One minute in, buyers and sellers suddenly pull their orders. The market recovers, then aftershocks hit.',
+    watch: 'At 09:31:00 the orders vanish and stress jumps to critical. More shocks follow every minute or so.',
   },
   institutional_execution: {
     summary: 'Big funds trade large amounts, sliced into many small orders.',

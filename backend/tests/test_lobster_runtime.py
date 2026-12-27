@@ -135,8 +135,10 @@ def test_a_normal_session_stays_quiet():
     assert set(_live_warnings("normal")) == {"safe"}
 
 
-def test_a_liquidity_shock_turns_critical_and_then_clears():
+def test_a_liquidity_shock_turns_critical_clears_and_comes_back_as_aftershocks():
     levels = _live_warnings("liquidity_shock")
     critical = [second for second, level in enumerate(levels) if level == "critical"]
-    assert critical and critical[0] <= 63      # the shock hits at second 60
-    assert set(levels[150:]) == {"safe"}       # and is over a minute and a half later
+    assert critical and critical[0] <= 63      # the first shock hits at second 60
+    starts = [second for second in critical if levels[second - 1] != "critical"]
+    assert len(starts) >= 4                    # aftershocks follow
+    assert len(critical) < len(levels) / 2     # and the market recovers between them
